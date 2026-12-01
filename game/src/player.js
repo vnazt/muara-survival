@@ -288,7 +288,7 @@ export function drawPlayer(ctx, game, sx, sy) {
   // The survivor is drawn large: a chunky, readable figure at any shrink.
   ctx.save();
   ctx.translate(sx, sy);
-  ctx.scale(1.38, 1.38);
+  ctx.scale(1.8, 1.8);
   sx = 0; sy = 0;
   const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * 3 : Math.sin(game.time * 2.2) * 0.8;
   const legSwing = p.moving ? Math.sin(p.walkPhase) * 7 : 0;

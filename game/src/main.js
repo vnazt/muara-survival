@@ -5,6 +5,7 @@
 import {
   WORLD_W, WORLD_H, clamp, dist, mulberry32, createWorld, findCampSpot,
   drawTerrain, drawResource, updateResources, phaseAt, isNightAt, darknessAt, skyTintAt, CYCLE_SECONDS,
+  VIEW_ZOOM, viewX, viewY, clampCamX, clampCamY,
 } from './world.js';
 import { createSoundBank } from './audio.js';
 import { createWeather, updateWeather, drawWeather } from './weather.js';
@@ -49,7 +50,7 @@ function newGame(seed) {
     time: 0, cycleT: 0.16, day: 1, night: false, wasNight: false,
     structures: [], creatures: [], particles: [], popups: [],
     weather: createWeather(rng), sound: createSoundBank(),
-    cam: { x: clamp(camp.x - 640, 0, WORLD_W - 1280), y: clamp(camp.y - 360, 0, WORLD_H - 720) },
+    cam: { x: clampCamX(camp.x - 640), y: clampCamY(camp.y - 360) },
     mouse: { x: 760, y: 340 }, mouseWorld: { x: camp.x + 120, y: camp.y },
     input: { left: false, right: false, up: false, down: false, sprint: false },
     ui: { craftOpen: false, build: null },
@@ -203,7 +204,10 @@ function updatePrompt() {
 /** One simulation step. */
 function update(dt) {
   game.time += dt;
-  game.mouseWorld = { x: game.cam.x + game.mouse.x, y: game.cam.y + game.mouse.y };
+  game.mouseWorld = {
+    x: game.cam.x + 640 + (game.mouse.x - 640) / VIEW_ZOOM,
+    y: game.cam.y + 360 + (game.mouse.y - 360) / VIEW_ZOOM,
+  };
   const newDay = updateClock(dt);
   const hungerMultiplier = updateWeather(game, dt);
   updatePlayer(game, dt, hungerMultiplier);
@@ -225,8 +229,8 @@ function update(dt) {
   // Camera follows the player, leaning toward the mouse so danger shows early.
   const lookX = clamp((game.mouse.x - 640) * 0.16, -130, 130);
   const lookY = clamp((game.mouse.y - 360) * 0.16, -90, 90);
-  const targetX = clamp(game.player.x - 640 + lookX, 0, WORLD_W - 1280);
-  const targetY = clamp(game.player.y - 360 + lookY, 0, WORLD_H - 720);
+  const targetX = clampCamX(game.player.x - 640 + lookX);
+  const targetY = clampCamY(game.player.y - 360 + lookY);
   game.cam.x += (targetX - game.cam.x) * Math.min(1, dt * 5);
   game.cam.y += (targetY - game.cam.y) * Math.min(1, dt * 5);
   game.shake = Math.max(0, game.shake - dt * 26);
@@ -242,12 +246,12 @@ function drawLighting() {
   // Warm glow around fires, under the darkness.
   for (const light of lightSources(game)) {
     if (!light.strong) continue;
-    const sx = light.x - game.cam.x, sy = light.y - game.cam.y;
-    const grad = ctx.createRadialGradient(sx, sy, 8, sx, sy, light.r);
+    const sx = viewX(game.cam, light.x), sy = viewY(game.cam, light.y), r = light.r * VIEW_ZOOM;
+    const grad = ctx.createRadialGradient(sx, sy, 8, sx, sy, r);
     grad.addColorStop(0, 'rgba(255,170,70,0.30)');
     grad.addColorStop(1, 'rgba(255,170,70,0)');
     ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(sx, sy, light.r, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.2832); ctx.fill();
   }
   if (darkness <= 0.01) return;
   if (!game.lightCanvas) {
@@ -261,7 +265,7 @@ function drawLighting() {
   lctx.fillRect(0, 0, 640, 360);
   lctx.globalCompositeOperation = 'destination-out';
   for (const light of lightSources(game)) {
-    const sx = (light.x - game.cam.x) / 2, sy = (light.y - game.cam.y) / 2, r = light.r / 2;
+    const sx = viewX(game.cam, light.x) / 2, sy = viewY(game.cam, light.y) / 2, r = (light.r * VIEW_ZOOM) / 2;
     const grad = lctx.createRadialGradient(sx, sy, r * 0.25, sx, sy, r);
     grad.addColorStop(0, 'rgba(0,0,0,1)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -275,6 +279,11 @@ function drawLighting() {
 function render() {
   ctx.save();
   if (game.shake > 0.2) ctx.translate((game.rng() - 0.5) * game.shake, (game.rng() - 0.5) * game.shake);
+  // The world is drawn through the camera zoom; everything below until the
+  // matching restore uses pre-zoom coordinates (world − cam).
+  ctx.translate(640, 360);
+  ctx.scale(VIEW_ZOOM, VIEW_ZOOM);
+  ctx.translate(-640, -360);
   drawTerrain(ctx, game.world, game.cam);
   // Ripples sit on the water, under everything else.
   for (const pt of game.particles) {
@@ -299,6 +308,11 @@ function render() {
   drawables.push({ y: game.player.y + 8, draw: () => drawPlayer(ctx, game, game.player.x - game.cam.x, game.player.y - game.cam.y) });
   drawables.sort((a, b) => a.y - b.y);
   for (const d of drawables) d.draw();
+  drawBuildGhost(ctx, game);
+  ctx.restore();
+  // Screen-space overlays map world positions through viewX/viewY.
+  ctx.save();
+  if (game.shake > 0.2) ctx.translate((game.rng() - 0.5) * game.shake, (game.rng() - 0.5) * game.shake);
   drawLighting();
   drawHunterEyes(ctx, game);
   // Fireflies drift through the night air.
@@ -318,10 +332,9 @@ function render() {
     if (pt.kind !== 'spark') continue;
     ctx.fillStyle = pt.colour;
     ctx.globalAlpha = 1 - pt.t / pt.life;
-    ctx.beginPath(); ctx.arc(pt.x - game.cam.x, pt.y - game.cam.y, 2.6, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(viewX(game.cam, pt.x), viewY(game.cam, pt.y), 3.4, 0, 6.2832); ctx.fill();
     ctx.globalAlpha = 1;
   }
-  drawBuildGhost(ctx, game);
   drawWeather(ctx, game);
   ctx.restore();
   drawHUD(ctx, game);
@@ -334,15 +347,15 @@ function stageShot(n) {
   const p = game.player;
   const camp = findCampSpot(game.world);
   p.x = camp.x; p.y = camp.y;
-  game.cam.x = clamp(camp.x - 640, 0, WORLD_W - 1280);
-  game.cam.y = clamp(camp.y - 360, 0, WORLD_H - 720);
+  game.cam.x = clampCamX(camp.x - 640);
+  game.cam.y = clampCamY(camp.y - 360);
   game.titleT = 0;
   const stockCamp = () => {
     game.structures.push({ type: 'campfire', x: camp.x - 78, y: camp.y + 30, hp: 60, maxHp: 60, flicker: 1.3 });
     game.structures.push({ type: 'shelter', x: camp.x - 168, y: camp.y - 64, hp: 140, maxHp: 140, flicker: 0 });
     game.structures.push({ type: 'wall', x: camp.x + 132, y: camp.y + 52, hp: 90, maxHp: 90, flicker: 0 });
   };
-  if (n === 1) { // COVER: golden dusk at a built camp, a lurker at the frame's edge
+  if (n === 1) { // COVER: golden dusk at a built camp, hunters closing in
     game.cycleT = 0.60; game.day = 1;
     stockCamp();
     Object.assign(p.inv, { wood: 8, stone: 5, fiber: 6, berries: 4, crabCooked: 2, fishCooked: 1, meatRaw: 1, bandage: 1 });
@@ -350,12 +363,9 @@ function stageShot(n) {
     p.hp = 84; p.hunger = 66; p.stamina = 80; p.selectedSlot = 4;
     game.stats.woodGained = 9; game.stats.crafted = 4; game.stats.built = 3; game.stats.cooked = 2;
     game.objectiveIndex = 6;
-    const lurker = createCreature('mudlurker', camp.x + 438, camp.y + 74);
-    lurker.state = 'telegraph'; lurker.stateT = 0.3; lurker.telegraphT = 0.65;
-    game.creatures.push(lurker, createCreature('crab', camp.x - 196, camp.y + 132));
     game.mouse = { x: 920, y: 360 };
     game.titleT = 4;
-  } else if (n === 2) { // Day: mid-chop at an isolated mangrove, wood popup, crab and berries in frame
+  } else if (n === 2) { // Day: mid-chop at an isolated mangrove in a rain squall
     game.cycleT = 0.24; game.day = 1;
     let tree = null, bestScore = 1e9;
     for (const r of game.world.resources) {
@@ -371,16 +381,21 @@ function stageShot(n) {
       if (score < bestScore) { bestScore = score; tree = r; }
     }
     p.x = tree.x - 54; p.y = tree.y + 46;
-    game.cam.x = clamp(tree.x - 640, 0, WORLD_W - 1280);
-    game.cam.y = clamp(tree.y - 330, 0, WORLD_H - 720);
+    game.cam.x = clampCamX(tree.x - 640);
+    game.cam.y = clampCamY(tree.y - 330);
     tree.hp = 2;
     Object.assign(p.inv, { wood: 2, stone: 1, fiber: 2, berries: 2 });
     p.hp = 100; p.hunger = 88; p.stamina = 92;
     game.stats.woodGained = 2;
     game.objectiveIndex = 0;
-    game.creatures.push(createCreature('crab', tree.x + 132, tree.y + 112));
-    game.mouse = { x: (tree.x - game.cam.x), y: (tree.y - game.cam.y) };
-  } else if (n === 3) { // Night: firelight defence, two lurkers at the light's edge
+    game.creatures.push(createCreature('crab', tree.x + 120, tree.y + 100));
+    game.mouse = { x: viewX(game.cam, tree.x), y: viewY(game.cam, tree.y) };
+    // A squall is overhead: the storm system fills the frame with rain as the
+    // scene settles, and its banner goes up with the final pose below.
+    game.weather.storm = true;
+    game.weather.stormT = 40;
+    game.weather.rain = [];
+  } else if (n === 3) { // Night: firelight defence, hunters at the light's edge
     game.cycleT = 0.78; game.day = 2; game.stats.nightsSurvived = 1;
     stockCamp();
     Object.assign(p.inv, { wood: 5, stone: 3, fiber: 4, berries: 3, crabCooked: 1, fishRaw: 1, bandage: 1 });
@@ -388,72 +403,90 @@ function stageShot(n) {
     p.hp = 55; p.hunger = 47; p.stamina = 70; p.selectedSlot = 4;
     game.stats.woodGained = 14; game.stats.crafted = 5; game.stats.built = 3; game.stats.cooked = 3; game.stats.kills = 2;
     game.objectiveIndex = 7;
-    const l1 = createCreature('mudlurker', camp.x + 324, camp.y - 24);
-    l1.state = 'telegraph'; l1.stateT = 0.35; l1.telegraphT = 0.65;
-    const l2 = createCreature('mudlurker', camp.x - 252, camp.y - 196);
-    game.creatures.push(l1, l2);
     game.mouse = { x: 940, y: 330 };
     game.showBanner('Night 2', 'Stay in the firelight');
     game.banner.t = 0.4;
   } else if (n === 4) { // Crafting: the recipe menu open, survivor and wall ghost beside it
     game.cycleT = 0.36; game.day = 1;
-    game.structures.push({ type: 'campfire', x: camp.x + 46, y: camp.y + 168, hp: 60, maxHp: 60, flicker: 2.1 });
+    game.structures.push({ type: 'campfire', x: camp.x + 60, y: camp.y + 120, hp: 60, maxHp: 60, flicker: 2.1 });
     Object.assign(p.inv, { wood: 9, stone: 4, fiber: 7, berries: 3, crabRaw: 2 });
     p.hp = 96; p.hunger = 74; p.stamina = 88;
     game.stats.woodGained = 11; game.stats.crafted = 2; game.stats.built = 1;
     game.objectiveIndex = 3;
     game.ui.craftOpen = true;
     game.ui.build = { type: 'wall' };
-    game.cam.x = clamp(camp.x - 960, 0, WORLD_W - 1280);
-    game.cam.y = clamp(camp.y - 360, 0, WORLD_H - 720);
-    // Park the ghost on a valid spot to the right of the menu.
+    game.cam.x = clampCamX(camp.x - 960);
+    game.cam.y = clampCamY(camp.y - 450);
+    // Park the ghost on a valid spot to the right of the menu, low enough to
+    // clear the minimap.
     let ghost = null;
-    for (let dx = 70; dx <= 230 && !ghost; dx += 16) {
-      for (let dy = -30; dy <= 120; dy += 16) {
+    for (let dx = 24; dx <= 100 && !ghost; dx += 12) {
+      for (let dy = -10; dy <= 90; dy += 12) {
         const wx = camp.x + dx, wy = camp.y + dy;
         if (placementValid(game, 'wall', wx, wy)) { ghost = { x: wx, y: wy }; break; }
       }
     }
-    if (ghost) game.mouse = { x: ghost.x - game.cam.x, y: ghost.y - game.cam.y };
+    if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
   }
   // Settle the scene with fixed steps, then pose the final beats and freeze.
   for (let i = 0; i < 40; i++) update(1 / 60);
+  if (n === 1) {
+    // Dusk has not turned to night yet, so the staged hunters are placed after
+    // settling, framed tight: survivor and camp large, a telegraphing lurker
+    // mid-right, the tide brute looming at the lower-right edge.
+    game.cam.x = clampCamX(camp.x - 640 + 120);
+    game.cam.y = clampCamY(camp.y - 360 + 26);
+    game.creatures = [];
+    const lurker = createCreature('mudlurker', camp.x + 310, camp.y + 40);
+    lurker.state = 'telegraph'; lurker.stateT = 0.3; lurker.telegraphT = 0.65;
+    const brute = createCreature('tidebrute', camp.x + 470, camp.y + 188);
+    brute.state = 'stalk';
+    game.creatures.push(lurker, brute, createCreature('crab', camp.x - 210, camp.y + 150));
+    game.mouse = { x: viewX(game.cam, lurker.x), y: viewY(game.cam, lurker.y) };
+    game.titleT = 4;
+  }
   if (n === 2) {
     game.player.swingT = 0.17;
     game.player.swingCooldown = 0.3;
     const tree = game.world.resources.find((r) => r.type === 'mangrove' && r.hp === 2);
     if (tree) game.addPopup(tree.x, tree.y - 62, '+2 Wood', '#e8c96a');
     game.sparkle(game.player.x + 30, game.player.y - 26, '#a7f3a0');
-  }
-  if (n === 1) {
-    // Dusk has not turned to night yet, so the staged hunter is placed after settling.
-    game.creatures = game.creatures.filter((c) => c.kind !== 'mudlurker');
-    const lurker = createCreature('mudlurker', camp.x + 404, camp.y + 62);
-    lurker.state = 'telegraph'; lurker.stateT = 0.3; lurker.telegraphT = 0.65;
-    game.creatures.push(lurker);
-    game.titleT = 4;
+    game.showBanner('Storm rolling in', 'Hunger falls faster in the rain');
+    game.banner.t = 0.4;
   }
   if (n === 3) {
-    const l1 = game.creatures.find((c) => c.kind === 'mudlurker');
-    if (l1) { l1.state = 'telegraph'; l1.stateT = 0.35; }
+    game.cam.x = clampCamX(camp.x - 640 + 40);
+    game.cam.y = clampCamY(camp.y - 360 + 10);
+    game.creatures = [];
+    const l1 = createCreature('mudlurker', camp.x + 300, camp.y - 30);
+    l1.state = 'telegraph'; l1.stateT = 0.35; l1.telegraphT = 0.65;
+    const l2 = createCreature('mudlurker', camp.x - 270, camp.y - 105);
+    l2.state = 'stalk';
+    const brute = createCreature('tidebrute', camp.x + 405, camp.y + 175);
+    brute.state = 'stalk';
+    game.creatures.push(l1, l2, brute);
+    game.mouse = { x: viewX(game.cam, l1.x), y: viewY(game.cam, l1.y) };
     game.showBanner('Night 2', 'Stay in the firelight');
     game.banner.t = 0.4;
   }
   if (n === 4) {
     // The camera drifted during settling; re-frame so the survivor and a valid ghost
-    // both sit clear of the menu.
-    game.cam.x = clamp(camp.x - 960, 0, WORLD_W - 1280);
-    game.cam.y = clamp(camp.y - 360, 0, WORLD_H - 720);
+    // both sit clear of the menu and the minimap.
+    game.cam.x = clampCamX(camp.x - 960);
+    game.cam.y = clampCamY(camp.y - 450);
     let ghost = null;
-    for (let dx = 70; dx <= 230 && !ghost; dx += 14) {
-      for (let dy = -30; dy <= 120; dy += 14) {
+    for (let dx = 24; dx <= 100 && !ghost; dx += 12) {
+      for (let dy = -10; dy <= 90; dy += 12) {
         const wx = camp.x + dx, wy = camp.y + dy;
         if (placementValid(game, 'wall', wx, wy)) { ghost = { x: wx, y: wy }; break; }
       }
     }
-    if (ghost) game.mouse = { x: ghost.x - game.cam.x, y: ghost.y - game.cam.y };
+    if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
   }
-  game.mouseWorld = { x: game.cam.x + game.mouse.x, y: game.cam.y + game.mouse.y };
+  game.mouseWorld = {
+    x: game.cam.x + 640 + (game.mouse.x - 640) / VIEW_ZOOM,
+    y: game.cam.y + 360 + (game.mouse.y - 360) / VIEW_ZOOM,
+  };
   game.player.aimAngle = Math.atan2(game.mouseWorld.y - game.player.y, game.mouseWorld.x - game.player.x);
   game.player.facing = Math.cos(game.player.aimAngle) >= 0 ? 1 : -1;
   updateObjective();

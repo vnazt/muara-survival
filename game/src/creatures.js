@@ -2,15 +2,15 @@
 // crabs by day, territorial boars, and at night the mudlurkers and the tide brute, whose
 // glowing eyes telegraph every lunge so the player can read the danger before it lands.
 
-import { clamp, dist, isDeepWater, isShallowWater, isWater } from './world.js';
+import { clamp, dist, isDeepWater, isShallowWater, isWater, viewX, viewY, VIEW_ZOOM } from './world.js';
 import { inFirelight, addItem } from './crafting.js';
 import { damagePlayer } from './player.js';
 
 const CREATURE_STATS = {
-  crab:      { hp: 8,   speed: 42,  radius: 13 },
-  boar:      { hp: 48,  speed: 92,  radius: 22 },
-  mudlurker: { hp: 32,  speed: 86,  radius: 24 },
-  tidebrute: { hp: 115, speed: 58,  radius: 40 },
+  crab:      { hp: 8,   speed: 42,  radius: 16 },
+  boar:      { hp: 48,  speed: 92,  radius: 28 },
+  mudlurker: { hp: 32,  speed: 86,  radius: 31 },
+  tidebrute: { hp: 115, speed: 58,  radius: 52 },
 };
 
 /** Create one creature of a kind at a position. */
@@ -235,6 +235,10 @@ export function drawCreature(ctx, c, sx, sy, time) {  if (c.kind === 'crab') dra
 }
 
 function drawShoreCrab(ctx, c, sx, sy, time) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.scale(1.25, 1.25);
+  sx = 0; sy = 0;
   ctx.fillStyle = 'rgba(60,40,20,0.25)';
   ctx.beginPath(); ctx.ellipse(sx, sy + 4, 15, 5, 0, 0, 6.2832); ctx.fill();
   const scuttle = Math.sin(time * 14 + c.wobble) * 2;
@@ -257,10 +261,15 @@ function drawShoreCrab(ctx, c, sx, sy, time) {
   }
   ctx.fillStyle = '#26221f';
   ctx.beginPath(); ctx.arc(sx - 3, sy - 7, 1.7, 0, 6.2832); ctx.arc(sx + 3, sy - 7, 1.7, 0, 6.2832); ctx.fill();
+  ctx.restore();
 }
 
 function drawBoar(ctx, c, sx, sy, time) {
   const f = c.facing;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.scale(1.3, 1.3);
+  sx = 0; sy = 0;
   ctx.fillStyle = 'rgba(50,40,20,0.28)';
   ctx.beginPath(); ctx.ellipse(sx, sy + 8, 26, 8, 0, 0, 6.2832); ctx.fill();
   const pawing = c.state === 'warn' ? Math.sin(time * 30) * 3 : 0;
@@ -288,11 +297,12 @@ function drawBoar(ctx, c, sx, sy, time) {
     ctx.font = 'bold 20px system-ui, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('!', sx, sy - 34);
   }
+  ctx.restore();
 }
 
 function drawNightHunter(ctx, c, sx, sy, time) {
   const brute = c.kind === 'tidebrute';
-  const R = brute ? 40 : 24;
+  const R = c.radius;
   const crouch = c.state === 'telegraph' ? 5 : 0;
   const shake = c.state === 'telegraph' ? Math.sin(time * 40) * 1.6 : 0;
   ctx.fillStyle = 'rgba(10,16,30,0.4)';
@@ -351,10 +361,9 @@ function drawNightHunter(ctx, c, sx, sy, time) {
 export function drawHunterEyes(ctx, game) {
   for (const c of game.creatures) {
     if (c.kind !== 'mudlurker' && c.kind !== 'tidebrute') continue;
-    const brute = c.kind === 'tidebrute';
-    const R = brute ? 40 : 24;
-    const crouch = c.state === 'telegraph' ? 5 : 0;
-    const sx = c.x - game.cam.x, sy = c.y - game.cam.y;
+    const R = c.radius * VIEW_ZOOM;
+    const crouch = (c.state === 'telegraph' ? 5 : 0) * VIEW_ZOOM;
+    const sx = viewX(game.cam, c.x), sy = viewY(game.cam, c.y);
     const flare = c.state === 'telegraph' ? 1.7 + Math.sin(game.time * 26) * 0.35 : 1;
     for (const side of [-1, 1]) {
       const ex = sx + side * R * 0.34, ey = sy - R * 1.05 + crouch;

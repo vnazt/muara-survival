@@ -24,7 +24,7 @@ export function updateWeather(game, dt) {
       game.showBanner('The storm passes', 'The delta steams in the sun again');
     }
     // Spawn rain in screen space so it always covers the view.
-    for (let n = 0; n < 14; n++) {
+    for (let n = 0; n < 16; n++) {
       w.rain.push({ x: game.rng() * 1400 - 60, y: -20 - game.rng() * 60, v: 620 + game.rng() * 260 });
     }
     if (game.rng() < dt * 0.06) game.sound.thunder();
@@ -50,15 +50,25 @@ export function updateWeather(game, dt) {
 export function drawWeather(ctx, game) {
   const w = game.weather;
   if (!w.storm) return;
-  ctx.fillStyle = 'rgba(70,90,110,0.18)';
+  ctx.fillStyle = 'rgba(70,90,110,0.20)';
   ctx.fillRect(0, 0, 1280, 720);
   const wind = Math.sin(w.windPhase) * 90 - 60;
-  ctx.strokeStyle = 'rgba(200,225,255,0.55)';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(205,230,255,0.72)';
+  ctx.lineWidth = 2.1;
   ctx.beginPath();
   for (const drop of w.rain) {
     ctx.moveTo(drop.x, drop.y);
-    ctx.lineTo(drop.x - wind * 0.02, drop.y - 14);
+    ctx.lineTo(drop.x - wind * 0.026, drop.y - 18);
+  }
+  ctx.stroke();
+  // A second, sparser pass of bright streaks keeps the rain readable at a glance.
+  ctx.strokeStyle = 'rgba(235,248,255,0.85)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  for (let i = 0; i < w.rain.length; i += 5) {
+    const drop = w.rain[i];
+    ctx.moveTo(drop.x, drop.y);
+    ctx.lineTo(drop.x - wind * 0.026, drop.y - 22);
   }
   ctx.stroke();
 }

@@ -192,6 +192,10 @@ export function sleepAtShelter(game) {
 
 /** Draw a built structure at screen position (sx, sy). */
 export function drawStructure(ctx, s, sx, sy, time) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.scale(1.3, 1.3);
+  sx = 0; sy = 0;
   if (s.type === 'campfire') drawCampfire(ctx, s, sx, sy, time);
   else if (s.type === 'wall') drawWall(ctx, s, sx, sy);
   else if (s.type === 'shelter') drawShelter(ctx, s, sx, sy);
@@ -201,6 +205,7 @@ export function drawStructure(ctx, s, sx, sy, time) {
     ctx.fillStyle = '#e8c96a';
     ctx.fillRect(sx - 17, sy - 57, 34 * (s.hp / s.maxHp), 3);
   }
+  ctx.restore();
 }
 
 function drawCampfire(ctx, s, sx, sy, time) {

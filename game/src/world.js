@@ -8,6 +8,24 @@ export const TILE = 40;
 export const COLS = WORLD_W / TILE;
 export const ROWS = WORLD_H / TILE;
 
+// The camera looks at the world through a 1.4× zoom: the visible window is
+// 1280/VIEW_ZOOM × 720/VIEW_ZOOM world pixels, centred on cam + (640, 360).
+// World drawing happens in pre-zoom coordinates (world − cam) under a canvas
+// transform; anything drawn in screen space maps through viewX/viewY.
+export const VIEW_ZOOM = 1.4;
+
+/** Screen x of a world x, for overlays drawn outside the zoom transform. */
+export function viewX(cam, wx) { return 640 + (wx - cam.x - 640) * VIEW_ZOOM; }
+
+/** Screen y of a world y, for overlays drawn outside the zoom transform. */
+export function viewY(cam, wy) { return 360 + (wy - cam.y - 360) * VIEW_ZOOM; }
+
+/** Keep the zoomed view window inside the world horizontally. */
+export function clampCamX(x) { return clamp(x, 640 / VIEW_ZOOM - 640, WORLD_W - 640 / VIEW_ZOOM - 640); }
+
+/** Keep the zoomed view window inside the world vertically. */
+export function clampCamY(y) { return clamp(y, 360 / VIEW_ZOOM - 360, WORLD_H - 360 / VIEW_ZOOM - 360); }
+
 // Terrain kinds stored per tile.
 export const T_DEEP = 0;    // deep channel water: blocks walking
 export const T_SHALLOW = 1; // wadeable water: slows the player, fish live here
@@ -342,9 +360,13 @@ export function drawTerrain(ctx, world, cam) {
 
 // ------------------------------------------------------------------ resource art
 
-/** Draw one gatherable resource at screen position (sx, sy). */
+/** Draw one gatherable resource at screen position (sx, sy), drawn chunky. */
 export function drawResource(ctx, r, sx, sy, time) {
   const sway = Math.sin(time * 1.6 + r.wobble) * 2;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.scale(1.25, 1.25);
+  sx = 0; sy = 0;
   if (r.type === 'mangrove') drawMangrove(ctx, r, sx, sy, sway);
   else if (r.type === 'rock') drawRock(ctx, r, sx, sy);
   else if (r.type === 'berry') drawBerryBush(ctx, r, sx, sy, sway);
@@ -352,6 +374,7 @@ export function drawResource(ctx, r, sx, sy, time) {
   else if (r.type === 'driftwood') drawDriftwood(ctx, r, sx, sy);
   else if (r.type === 'crabhole') drawCrabHole(ctx, r, sx, sy);
   else if (r.type === 'fishspot') drawFishSpot(ctx, r, sx, sy, time);
+  ctx.restore();
 }
 
 function drawMangrove(ctx, r, sx, sy, sway) {

@@ -3,7 +3,7 @@
 // floating gather popups, and the crafting menu. Everything is sized to stay readable
 // when the frame shrinks.
 
-import { clamp, phaseAt, COLS, ROWS, T_DEEP, T_SHALLOW, T_SAND, T_GRASS, T_MUD } from './world.js';
+import { clamp, phaseAt, COLS, ROWS, T_DEEP, T_SHALLOW, T_SAND, T_GRASS, T_MUD, viewX, viewY, VIEW_ZOOM } from './world.js';
 import { RECIPES, ITEM_INFO, canAfford, itemCount, foodCounts } from './crafting.js';
 
 const WOOD_DARK = '#4a3220';
@@ -320,7 +320,7 @@ function drawMinimap(ctx, game) {
     }
   }
   ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.6;
-  ctx.strokeRect(mx(game.cam.x), my(game.cam.y), (1280 / 2400) * w, (720 / 1600) * h);
+  ctx.strokeRect(mx(game.cam.x + 640 - 640 / VIEW_ZOOM), my(game.cam.y + 360 - 360 / VIEW_ZOOM), (1280 / VIEW_ZOOM / 2400) * w, (720 / VIEW_ZOOM / 1600) * h);
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.arc(mx(game.player.x), my(game.player.y), 3.6, 0, 6.2832); ctx.fill();
   ctx.strokeStyle = '#0f766e'; ctx.lineWidth = 1.6;
@@ -385,7 +385,7 @@ function drawTitleCard(ctx, game) {
 /** Floating "+1 Wood" popups in world space. */
 function drawPopups(ctx, game) {
   for (const pop of game.popups) {
-    const sx = pop.x - game.cam.x, sy = pop.y - game.cam.y - pop.t * 34;
+    const sx = viewX(game.cam, pop.x), sy = viewY(game.cam, pop.y) - pop.t * 34;
     ctx.save();
     ctx.globalAlpha = pop.t < 0.7 ? 1 : Math.max(0, 1 - (pop.t - 0.7) / 0.45);
     drawOutlinedText(ctx, pop.text, sx, sy, 'bold 18px system-ui, sans-serif', pop.colour, 'center');
@@ -396,7 +396,7 @@ function drawPopups(ctx, game) {
 /** The context prompt floating over the player ("E — Gather berries"). */
 function drawPrompt(ctx, game) {
   if (!game.prompt || game.player.dead) return;
-  const sx = game.player.x - game.cam.x, sy = game.player.y - game.cam.y - 78;
+  const sx = viewX(game.cam, game.player.x), sy = viewY(game.cam, game.player.y) - 132;
   ctx.font = 'bold 15px system-ui, sans-serif';
   const w = ctx.measureText(game.prompt).width + 22;
   ctx.fillStyle = 'rgba(74,50,32,0.88)';
