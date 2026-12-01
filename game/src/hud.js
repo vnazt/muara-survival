@@ -1,9 +1,10 @@
 // hud.js — the wooden-panel HUD, drawn in the same art as the world: big survival bars
-// with icons, a six-slot hotbar, the day dial, a minimap, the objective plaque, banners,
-// floating gather popups, and the crafting menu. Everything is sized to stay readable
-// when the frame shrinks.
+// with icons, a six-slot hotbar, the day dial, the tide gauge, a minimap that floods
+// with the real water, the objective plaque, banners, floating gather popups, and the
+// two-column crafting menu. Everything is sized to stay readable when the frame shrinks.
 
-import { clamp, phaseAt, COLS, ROWS, T_DEEP, T_SHALLOW, T_SAND, T_GRASS, T_MUD, viewX, viewY, VIEW_ZOOM } from './world.js';
+import { clamp, phaseAt, COLS, ROWS, TILE, viewX, viewY, VIEW_ZOOM } from './world.js';
+import { tideStateAt, depthAt, DEEP_DEPTH } from './tide.js';
 import { RECIPES, ITEM_INFO, canAfford, itemCount, foodCounts } from './crafting.js';
 
 const WOOD_DARK = '#4a3220';
@@ -144,6 +145,95 @@ export function drawItemIcon(ctx, kind, x, y, size) {
     ctx.fillStyle = '#d9a84e';
     ctx.beginPath(); ctx.moveTo(-16, -4); ctx.lineTo(0, -15); ctx.lineTo(16, -4); ctx.lineTo(12, -1); ctx.lineTo(0, -9); ctx.lineTo(-12, -1); ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#a97c50'; ctx.fillRect(-11, -4, 22, 4);
+  } else if (kind === 'shells') {
+    ctx.fillStyle = '#f6d9c8';
+    ctx.beginPath(); ctx.arc(-4, 2, 9, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = '#c98a6a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(-4, 2, 5.6, 0.4, 4.6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-4, 2, 2.4, 0.4, 4.6); ctx.stroke();
+    ctx.fillStyle = '#f9e8d8';
+    ctx.beginPath(); ctx.moveTo(9, 10); ctx.arc(9, 10, 8, Math.PI * 1.15, Math.PI * 1.85); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#d9a06a'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(9, 10); ctx.lineTo(5, 4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(9, 10); ctx.lineTo(13, 4); ctx.stroke();
+  } else if (kind === 'clay') {
+    ctx.fillStyle = '#8a7a63';
+    ctx.beginPath(); ctx.ellipse(0, 4, 14, 8, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#9c8a6e';
+    ctx.beginPath(); ctx.ellipse(-3, 0, 9, 6, 0, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(70,58,40,0.7)'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(-8, 1); ctx.lineTo(-2, 3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(3, -2); ctx.lineTo(8, 0); ctx.stroke();
+  } else if (kind === 'coconut') {
+    ctx.fillStyle = '#6b4a2f';
+    ctx.beginPath(); ctx.arc(0, 1, 11, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#7d5a38';
+    ctx.beginPath(); ctx.arc(-3.4, -3.4, 5.4, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#3d2c1e';
+    ctx.beginPath(); ctx.arc(-3, -6, 1.7, 0, 6.2832); ctx.arc(2.4, -7, 1.7, 0, 6.2832); ctx.arc(0, -3.4, 1.7, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = '#3f9e4d'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(2, -9); ctx.quadraticCurveTo(8, -15, 13, -13); ctx.stroke();
+  } else if (kind === 'feather') {
+    ctx.save(); ctx.rotate(-0.5);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.ellipse(0, -3, 5.6, 13, 0, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(148,163,184,0.85)'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(0, 12); ctx.lineTo(0, -15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(4.4, -11); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-4.4, -5); ctx.stroke();
+    ctx.restore();
+  } else if (kind === 'fishtrap') {
+    ctx.fillStyle = '#a97c50';
+    ctx.beginPath(); ctx.moveTo(-13, -8); ctx.lineTo(13, -8); ctx.lineTo(8, 10); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(90,64,38,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(12, -2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-10, 4); ctx.lineTo(10, 4); ctx.stroke();
+    ctx.fillStyle = '#4a3823';
+    ctx.beginPath(); ctx.ellipse(0, -8, 7, 2.8, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.ellipse(6, -14, 2.6, 5.4, 0.5, 0, 6.2832); ctx.fill();
+  } else if (kind === 'lanternpost') {
+    ctx.fillStyle = '#6b4a2f'; ctx.fillRect(-2.4, -6, 4.8, 19);
+    ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(10, -8); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,190,90,0.35)';
+    ctx.beginPath(); ctx.arc(10, -1, 9, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#f6d9c8';
+    ctx.beginPath(); ctx.arc(10, -1, 5.6, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#ffe9a8';
+    ctx.beginPath(); ctx.arc(10, -1, 2.4, 0, 6.2832); ctx.fill();
+  } else if (kind === 'claypot') {
+    ctx.fillStyle = '#b06a3b';
+    ctx.beginPath();
+    ctx.moveTo(-9, -8); ctx.lineTo(9, -8); ctx.quadraticCurveTo(14, 2, 9, 10); ctx.lineTo(-9, 10); ctx.quadraticCurveTo(-14, 2, -9, -8);
+    ctx.fill();
+    ctx.fillStyle = '#8a4f2a'; ctx.fillRect(-10, -11, 20, 4);
+    ctx.fillStyle = '#5d4230';
+    ctx.beginPath(); ctx.ellipse(0, -11, 10, 3, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(255,220,170,0.5)';
+    ctx.beginPath(); ctx.ellipse(-4, 0, 3.4, 6, 0.2, 0, 6.2832); ctx.fill();
+  } else if (kind === 'raft') {
+    for (let i = -2; i <= 2; i++) {
+      ctx.fillStyle = i % 2 ? '#a97c50' : '#96683e';
+      ctx.beginPath(); ctx.ellipse(i * 6.4, Math.abs(i), 3.8, 11, 0, 0, 6.2832); ctx.fill();
+    }
+    ctx.strokeStyle = '#c9a876'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(-15, -5); ctx.lineTo(15, -5); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-15, 5); ctx.lineTo(15, 5); ctx.stroke();
+  } else if (kind === 'gate') {
+    for (const i of [-1, 1]) {
+      ctx.fillStyle = '#7a5636'; ctx.fillRect(i * 11 - 3.4, -9, 6.8, 20);
+      ctx.beginPath(); ctx.moveTo(i * 11 - 3.4, -9); ctx.lineTo(i * 11, -14); ctx.lineTo(i * 11 + 3.4, -9); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#a97c50'; ctx.fillRect(-8, -8, 16, 18);
+    ctx.fillStyle = '#7a5636'; ctx.fillRect(-8, -3, 16, 3.4); ctx.fillRect(-8, 4, 16, 3.4);
+    ctx.fillStyle = '#e8c96a'; ctx.beginPath(); ctx.arc(5.4, 1, 2.2, 0, 6.2832); ctx.fill();
+  } else if (kind === 'rainbarrel') {
+    ctx.fillStyle = '#8a6238';
+    ctx.beginPath(); ctx.moveTo(-11, -9); ctx.lineTo(11, -9); ctx.lineTo(9, 12); ctx.lineTo(-9, 12); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#5d4230'; ctx.fillRect(-11.4, -4, 22.8, 3.2); ctx.fillRect(-10.2, 5, 20.4, 3.2);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.beginPath(); ctx.ellipse(0, -9.6, 9.4, 3, 0, 0, 6.2832); ctx.fill();
   } else if (kind === 'heart') {
     ctx.fillStyle = '#e5484d';
     ctx.beginPath();
@@ -236,19 +326,22 @@ function drawHotbar(ctx, game) {
     drawOutlinedText(ctx, slot.label, x + SLOT / 2, y + SLOT - 6, 'bold 12.5px system-ui, sans-serif', PARCHMENT, 'center');
     if (sub) drawOutlinedText(ctx, sub, x + SLOT / 2, y + 44, 'bold 11px system-ui, sans-serif', '#fca5a5', 'center');
   });
-  // Gear chips: spear and torch light up once crafted.
+  // Gear chips: spear, torch, clay pot and raft light up once crafted.
   const chip = (x, icon, label, owned) => {
     ctx.fillStyle = owned ? '#7a5636' : 'rgba(74,50,32,0.75)';
-    ctx.fillRect(x, HOTBAR_Y - 44, 104, 30);
+    ctx.fillRect(x, HOTBAR_Y - 44, 94, 30);
     ctx.strokeStyle = owned ? GOLD : WOOD_DARK; ctx.lineWidth = 2;
-    ctx.strokeRect(x, HOTBAR_Y - 44, 104, 30);
+    ctx.strokeRect(x, HOTBAR_Y - 44, 94, 30);
     ctx.save(); if (!owned) ctx.globalAlpha = 0.45;
-    drawItemIcon(ctx, icon, x + 17, HOTBAR_Y - 29, 26);
+    drawItemIcon(ctx, icon, x + 16, HOTBAR_Y - 29, 25);
     ctx.restore();
-    drawOutlinedText(ctx, owned ? `${label} ✓` : label, x + 34, HOTBAR_Y - 23, 'bold 14px system-ui, sans-serif', owned ? '#ffffff' : '#b8a888');
+    drawOutlinedText(ctx, owned ? `${label} ✓` : label, x + 31, HOTBAR_Y - 23, 'bold 13.5px system-ui, sans-serif', owned ? '#ffffff' : '#b8a888');
   };
-  chip(HOTBAR_X + totalW - 216, 'spear', 'Spear', p.gear.spear);
-  chip(HOTBAR_X + totalW - 104, 'torch', 'Torch', p.gear.torch);
+  const chipX = HOTBAR_X + totalW - 4 * 94 - 3 * 6;
+  chip(chipX, 'spear', 'Spear', p.gear.spear);
+  chip(chipX + 100, 'torch', 'Torch', p.gear.torch);
+  chip(chipX + 200, 'claypot', 'Pot', p.gear.pot);
+  chip(chipX + 300, 'raft', 'Raft', p.gear.raft);
 }
 
 // ------------------------------------------------------------------ day dial + minimap
@@ -285,21 +378,59 @@ function drawDayDial(ctx, game) {
     }
   }
   drawOutlinedText(ctx, `Day ${game.day}`, cx, cy + r + 26, 'bold 21px system-ui, sans-serif', '#ffffff', 'center');
-  drawOutlinedText(ctx, phaseAt(game.cycleT) + (game.weather.storm ? ' · Storm' : ''), cx, cy + r + 47, 'bold 15px system-ui, sans-serif', GOLD, 'center');
+  const tide = tideStateAt(game.cycleT);
+  drawOutlinedText(ctx, `${phaseAt(game.cycleT)}${game.weather.storm ? ' · Storm' : ''} · ${tide.label}`, cx - 8, cy + r + 47, 'bold 14.5px system-ui, sans-serif', GOLD, 'center');
 }
 
-/** A tiny map of the whole delta with the player, fires and night hunters marked. */
+/** The tide gauge: how high the water stands, which way it is moving, and its name. */
+function drawTideGauge(ctx, game) {
+  const x = 1092, y = 292, w = 180, h = 80;
+  drawWoodPanel(ctx, x, y, w, h);
+  const tide = tideStateAt(game.cycleT);
+  drawOutlinedText(ctx, 'TIDE', x + 14, y + 24, 'bold 13px system-ui, sans-serif', '#d9c9a3');
+  drawOutlinedText(ctx, tide.label, x + w - 14, y + 25, 'bold 17px system-ui, sans-serif', '#ffffff', 'right');
+  // The water trough: teal fill rises with the level, a marker rides the surface.
+  const bx = x + 14, by = y + 38, bw = w - 28, bh = 20;
+  ctx.fillStyle = 'rgba(30,20,8,0.85)';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = '#2b7f8c';
+  ctx.fillRect(bx + 2, by + 2, (bw - 4) * tide.level, bh - 4);
+  ctx.fillStyle = '#46b5ab';
+  ctx.fillRect(bx + 2, by + 2, (bw - 4) * tide.level, 7);
+  ctx.strokeStyle = WOOD_DARK; ctx.lineWidth = 2;
+  ctx.strokeRect(bx, by, bw, bh);
+  // Direction triangle at the surface marker: up while the water comes in.
+  const mx = bx + 2 + (bw - 4) * tide.level;
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  if (tide.rising) { ctx.moveTo(mx, by - 7); ctx.lineTo(mx - 5, by - 1); ctx.lineTo(mx + 5, by - 1); }
+  else { ctx.moveTo(mx, by + bh + 7); ctx.lineTo(mx - 5, by + bh + 1); ctx.lineTo(mx + 5, by + bh + 1); }
+  ctx.closePath(); ctx.fill();
+  drawOutlinedText(ctx, tide.rising ? 'water rising' : 'water falling', x + w / 2, y + h - 8, 'bold 12.5px system-ui, sans-serif', PARCHMENT, 'center');
+}
+
+/** A tiny map of the whole delta, flooded to the real waterline, with markers. */
 function drawMinimap(ctx, game) {
   const x = 1098, y = 168, w = 168, h = 112;
   drawWoodPanel(ctx, x - 6, y - 6, w + 12, h + 12);
-  if (!game.minimapCanvas) {
-    const mini = document.createElement('canvas');
+  // The map is repainted whenever the tide moves a visible step, so the flood
+  // extent on the map is the flood extent in the world.
+  const bucket = Math.round(game.world.tideLevel * 20);
+  if (!game.minimapCanvas || game.minimapBucket !== bucket) {
+    game.minimapBucket = bucket;
+    const mini = game.minimapCanvas || document.createElement('canvas');
     mini.width = w; mini.height = h;
     const mctx = mini.getContext('2d');
-    const colours = { [T_DEEP]: '#17788c', [T_SHALLOW]: '#55c6ba', [T_SAND]: '#eccf8d', [T_GRASS]: '#84bc52', [T_MUD]: '#a07f55' };
     for (let tx = 0; tx < COLS; tx++) {
       for (let ty = 0; ty < ROWS; ty++) {
-        mctx.fillStyle = colours[game.world.tiles[ty * COLS + tx]];
+        const depth = depthAt(game.world, tx * TILE + TILE / 2, ty * TILE + TILE / 2);
+        const kind = game.world.tiles[ty * COLS + tx];
+        let colour;
+        if (depth > DEEP_DEPTH) colour = '#17788c';
+        else if (depth > 0) colour = '#55c6ba';
+        else if (kind === 0 || kind === 1) colour = '#b49a68'; // bare channel bed
+        else colour = kind === 2 ? '#eccf8d' : kind === 3 ? '#84bc52' : '#a07f55';
+        mctx.fillStyle = colour;
         mctx.fillRect((tx / COLS) * w, (ty / ROWS) * h, w / COLS + 1, h / ROWS + 1);
       }
     }
@@ -333,7 +464,7 @@ function drawMinimap(ctx, game) {
 function drawObjective(ctx, game) {
   drawWoodPanel(ctx, 14, 14, 396, 80);
   drawOutlinedText(ctx, 'MUARA', 28, 38, 'bold 19px system-ui, sans-serif', GOLD);
-  drawOutlinedText(ctx, 'OBJECTIVE', 118, 38, 'bold 13px system-ui, sans-serif', '#d9c9a3');
+  drawOutlinedText(ctx, 'PASANG SURUT', 108, 38, 'bold 13px system-ui, sans-serif', '#7dd3fc');
   ctx.font = 'bold 16.5px system-ui, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
@@ -377,8 +508,8 @@ function drawTitleCard(ctx, game) {
   ctx.globalAlpha = fade;
   drawWoodPanel(ctx, 462, 92, 356, 100);
   drawOutlinedText(ctx, 'MUARA', 640, 136, 'bold 38px system-ui, sans-serif', GOLD, 'center');
-  drawOutlinedText(ctx, 'Tidal Delta Survival', 640, 160, 'bold 17px system-ui, sans-serif', '#ffffff', 'center');
-  drawOutlinedText(ctx, 'Gather by day · craft · survive the night', 640, 180, '13.5px system-ui, sans-serif', PARCHMENT, 'center');
+  drawOutlinedText(ctx, 'Pasang Surut — Tidal Delta Survival', 640, 160, 'bold 16px system-ui, sans-serif', '#ffffff', 'center');
+  drawOutlinedText(ctx, 'Ride the tide · craft · survive the night', 640, 180, '13.5px system-ui, sans-serif', PARCHMENT, 'center');
   ctx.restore();
 }
 
@@ -408,7 +539,7 @@ function drawPrompt(ctx, game) {
 
 /** Controls reminder, bottom-right. */
 function drawControlsHint(ctx) {
-  const lines = ['WASD move · Mouse aim · Click chop / attack', 'E gather · C craft · F eat · H bandage · Shift sprint'];
+  const lines = ['WASD move · Mouse aim · Click chop / attack', 'E gather / use · C craft · F eat · H bandage · Shift sprint'];
   ctx.font = 'bold 13.5px system-ui, sans-serif';
   ctx.textAlign = 'right';
   lines.forEach((line, i) => {
@@ -431,15 +562,23 @@ function drawDamageVignette(ctx, game) {
 
 // ------------------------------------------------------------------ craft menu
 
-export const CRAFT_PANEL = { x: 350, y: 118, w: 580, h: 484 };
-export const CRAFT_ROW_H = 66;
+export const CRAFT_PANEL = { x: 196, y: 84, w: 888, h: 556 };
+export const CRAFT_ROW_H = 74;
+export const CRAFT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
 
-/** The clickable rectangle of each recipe row (shared by drawing and input). */
+/** The clickable rectangle of each recipe cell: two columns of six, shared by drawing and input. */
 export function craftRowRect(index) {
-  return { x: CRAFT_PANEL.x + 18, y: CRAFT_PANEL.y + 76 + index * CRAFT_ROW_H, w: CRAFT_PANEL.w - 36, h: CRAFT_ROW_H - 8 };
+  const col = index < 6 ? 0 : 1;
+  const row = index % 6;
+  return {
+    x: CRAFT_PANEL.x + 18 + col * 440,
+    y: CRAFT_PANEL.y + 76 + row * CRAFT_ROW_H,
+    w: 412,
+    h: CRAFT_ROW_H - 8,
+  };
 }
 
-/** The crafting menu: six recipes with live costs, affordable ones lit. */
+/** The crafting menu: twelve recipes in two columns, live costs, affordable ones lit. */
 function drawCraftMenu(ctx, game) {
   if (!game.ui.craftOpen) return;
   const { x, y, w, h } = CRAFT_PANEL;
@@ -447,10 +586,11 @@ function drawCraftMenu(ctx, game) {
   ctx.fillRect(0, 0, 1280, 720);
   drawWoodPanel(ctx, x, y, w, h);
   drawOutlinedText(ctx, 'CRAFTING', x + w / 2, y + 40, 'bold 27px system-ui, sans-serif', GOLD, 'center');
-  drawOutlinedText(ctx, 'Spend the day to survive the night', x + w / 2, y + 62, '15px system-ui, sans-serif', PARCHMENT, 'center');
+  drawOutlinedText(ctx, 'Twelve recipes — spend the day and the tide to survive the night', x + w / 2, y + 62, '15px system-ui, sans-serif', PARCHMENT, 'center');
   RECIPES.forEach((recipe, i) => {
     const rect = craftRowRect(i);
-    const owned = (recipe.id === 'spear' && game.player.gear.spear) || (recipe.id === 'torch' && game.player.gear.torch);
+    const owned = (recipe.id === 'spear' && game.player.gear.spear) || (recipe.id === 'torch' && game.player.gear.torch)
+      || (recipe.id === 'claypot' && game.player.gear.pot) || (recipe.id === 'raft' && game.player.gear.raft);
     const afford = canAfford(game, recipe) && !owned;
     const hover = game.mouse.x >= rect.x && game.mouse.x <= rect.x + rect.w && game.mouse.y >= rect.y && game.mouse.y <= rect.y + rect.h;
     ctx.fillStyle = hover && afford ? '#8a6238' : afford ? '#6e5138' : 'rgba(60,44,28,0.8)';
@@ -458,21 +598,21 @@ function drawCraftMenu(ctx, game) {
     ctx.strokeStyle = afford ? GOLD : WOOD_DARK; ctx.lineWidth = hover && afford ? 3 : 2;
     ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
     ctx.save(); if (!afford) ctx.globalAlpha = 0.55;
-    drawItemIcon(ctx, recipe.icon, rect.x + 32, rect.y + rect.h / 2, 46);
+    drawItemIcon(ctx, recipe.icon, rect.x + 30, rect.y + rect.h / 2, 44);
     ctx.restore();
-    drawOutlinedText(ctx, `${i + 1}. ${recipe.name}${owned ? ' — owned' : ''}`, rect.x + 64, rect.y + 25, 'bold 18px system-ui, sans-serif', afford ? '#ffffff' : '#c9b896');
-    drawOutlinedText(ctx, recipe.desc, rect.x + 64, rect.y + 46, '13.5px system-ui, sans-serif', PARCHMENT);
-    // Cost chips on the right: have/need per ingredient.
-    let chipX = rect.x + rect.w - 14;
+    drawOutlinedText(ctx, `${CRAFT_KEYS[i]}. ${recipe.name}${owned ? ' — owned' : ''}`, rect.x + 58, rect.y + 24, 'bold 16.5px system-ui, sans-serif', afford ? '#ffffff' : '#c9b896');
+    drawOutlinedText(ctx, recipe.desc, rect.x + 58, rect.y + 47, '12.5px system-ui, sans-serif', PARCHMENT);
+    // Cost chips on the right of the name line: have/need per ingredient.
+    let chipX = rect.x + rect.w - 10;
     const entries = Object.entries(recipe.cost).reverse();
     for (const [item, need] of entries) {
       const have = itemCount(game, item);
-      chipX -= 74;
-      drawItemIcon(ctx, ITEM_INFO[item].icon, chipX + 12, rect.y + rect.h / 2, 26);
-      drawOutlinedText(ctx, `${have}/${need}`, chipX + 30, rect.y + rect.h / 2 + 6, 'bold 15px system-ui, sans-serif', have >= need ? '#a7f3a0' : '#fca5a5');
+      chipX -= 60;
+      drawItemIcon(ctx, ITEM_INFO[item].icon, chipX + 10, rect.y + 17, 23);
+      drawOutlinedText(ctx, `${have}/${need}`, chipX + 26, rect.y + 23, 'bold 14px system-ui, sans-serif', have >= need ? '#a7f3a0' : '#fca5a5');
     }
   });
-  drawOutlinedText(ctx, 'Click a recipe or press 1–6 · C / Esc closes', x + w / 2, y + h - 16, 'bold 14px system-ui, sans-serif', PARCHMENT, 'center');
+  drawOutlinedText(ctx, 'Click a recipe or press its key · C / Esc closes', x + w / 2, y + h - 16, 'bold 14px system-ui, sans-serif', PARCHMENT, 'center');
 }
 
 // ------------------------------------------------------------------ game over
@@ -499,6 +639,7 @@ export function drawHUD(ctx, game) {
   drawObjective(ctx, game);
   drawDayDial(ctx, game);
   drawMinimap(ctx, game);
+  drawTideGauge(ctx, game);
   drawSurvivalBars(ctx, game);
   drawHotbar(ctx, game);
   drawControlsHint(ctx);

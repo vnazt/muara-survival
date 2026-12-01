@@ -1,6 +1,6 @@
 // world.js — the tidal delta itself: seeded terrain generation (water channels, sand bars,
-// mangrove flats, grass), resource placement, the pre-rendered ground, terrain queries the
-// rest of the game collides with, and the day-night light curve.
+// mangrove flats, grass), per-tile elevation the tide floods against, resource placement,
+// the pre-rendered channel beds and ground, terrain queries, and the day-night light curve.
 
 export const WORLD_W = 2400;
 export const WORLD_H = 1600;
@@ -158,10 +158,45 @@ export function createWorld(seed) {
     }
   }
 
-  const world = { tiles, shade, resources: [], ground: null, seed };
+  const world = { tiles, shade, elev: computeElevation(tiles, shade), tideLevel: 0.35, resources: [], ground: null, seed };
   placeResources(world, rng);
   world.ground = renderGround(world, rng);
   return world;
+}
+
+/**
+ * Per-tile elevation the tide floods against: channel beds sit lowest, grass flats
+ * highest, with smooth noise so sand bars and mudflats rise and drown in coherent
+ * patches instead of checkerboard. Depth at any moment is tideLevel − elevation.
+ */
+function computeElevation(tiles, shade) {
+  const smooth = new Float32Array(COLS * ROWS);
+  for (let tx = 0; tx < COLS; tx++) {
+    for (let ty = 0; ty < ROWS; ty++) {
+      let sum = 0, n = 0;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const nx = tx + dx, ny = ty + dy;
+          if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
+          sum += shade[tileIndex(nx, ny)]; n++;
+        }
+      }
+      smooth[tileIndex(tx, ty)] = sum / n;
+    }
+  }
+  const BASE = {
+    [T_DEEP]: [-0.55, 0.25],    // channel bed: holds water even at dead low tide
+    [T_SHALLOW]: [0.02, 0.30],  // channel margins: bare mud at low tide, water at high
+    [T_MUD]: [0.22, 0.33],      // mudflats: clay country, floods from mid tide up
+    [T_SAND]: [0.52, 0.53],     // sand bars: the high ones stay dry islands at high tide
+    [T_GRASS]: [0.82, 0.33],    // grass flats: fire-safe high ground
+  };
+  const elev = new Float32Array(COLS * ROWS);
+  for (let i = 0; i < elev.length; i++) {
+    const [lo, spread] = BASE[tiles[i]];
+    elev[i] = lo + smooth[i] * spread;
+  }
+  return elev;
 }
 
 /** Scatter mangroves, rocks, berry bushes, fiber tufts, driftwood, crab holes and fish spots. */
@@ -213,6 +248,17 @@ function placeResources(world, rng) {
     if (p && nearKind(p.x, p.y, T_SHALLOW, 2)) put('crabhole', p.x, p.y, { amount: 1 });
   }
   for (let n = 0; n < 9; n++) { const p = randomTileOfKind([T_SHALLOW]); if (p) put('fishspot', p.x, p.y, { amount: 1 }); }
+  // The tide's own harvest: clay beds and shell beds on the flats the low water bares,
+  // and coconut palms leaning over the shores.
+  for (let n = 0; n < 15; n++) { const p = randomTileOfKind([T_MUD, T_SHALLOW]); if (p) put('claybed', p.x, p.y, { amount: 2 }); }
+  for (let n = 0; n < 17; n++) {
+    const p = randomTileOfKind([T_SAND, T_MUD, T_SHALLOW]);
+    if (p && nearKind(p.x, p.y, T_SHALLOW, 2)) put('shellbed', p.x, p.y, { amount: 2 });
+  }
+  for (let n = 0; n < 10; n++) {
+    const p = randomTileOfKind([T_SAND, T_GRASS]);
+    if (p && nearKind(p.x, p.y, T_SHALLOW, 3)) put('palm', p.x, p.y, { amount: 1 });
+  }
 }
 
 /** Find a scenic camp spot: a clearing on sand beside shallow water, resources in a ring around it. */
@@ -243,6 +289,18 @@ export function findCampSpot(world) {
         }
       }
       if (shore) score += 6;
+      // Fire-safe high ground within reach scores: a campfire there survives high tide.
+      let highGround = false, channelNear = false;
+      for (let dx = -6; dx <= 6; dx++) {
+        for (let dy = -6; dy <= 6; dy++) {
+          const nx = tx + dx, ny = ty + dy;
+          if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
+          if (world.elev[tileIndex(nx, ny)] > 0.8) highGround = true;
+          if (world.tiles[tileIndex(nx, ny)] === T_DEEP) channelNear = true;
+        }
+      }
+      if (highGround) score += 5;
+      if (channelNear) score += 3;
       score -= Math.abs(tx - COLS / 2) * 0.05 + Math.abs(ty - ROWS / 2) * 0.05;
       if (score > bestScore) { bestScore = score; best = { x, y }; }
     }
@@ -252,9 +310,12 @@ export function findCampSpot(world) {
 
 // ------------------------------------------------------------------ ground art
 
+// The pre-rendered ground paints the channel BEDS, not water: the living water surface
+// is drawn each frame by tide.js at whatever depth the tide currently holds, so the
+// beds show through as wet mud and sand when the water falls.
 const TILE_COLOURS = {
-  [T_DEEP]: ['#16697c', '#186e80', '#156473'],
-  [T_SHALLOW]: ['#46b5ab', '#4cbab0', '#43b0a6'],
+  [T_DEEP]: ['#4f6b5e', '#4a6659', '#546f63'],
+  [T_SHALLOW]: ['#b49a68', '#ac9161', '#bca171'],
   [T_SAND]: ['#e9cf8f', '#e7cb86', '#ecd398'],
   [T_GRASS]: ['#81b852', '#7db24d', '#85bc57'],
   [T_MUD]: ['#9e7d55', '#9a7950', '#a2825a'],
@@ -304,7 +365,8 @@ function renderGround(world, rng) {
     ctx.ellipse(x, y, 90 + rng() * 150, 50 + rng() * 80, rng() * 3.14, 0, 6.2832);
     ctx.fill();
   }
-  // Shorelines: a pale sand lip where water meets sand or grass, and a foam waterline.
+  // Wet bed detailing: dark damp rims where the bed meets dry land, ripple marks
+  // pressed into the exposed mud, and pale shell flecks on the shallow flats.
   for (let tx = 0; tx < COLS; tx++) {
     for (let ty = 0; ty < ROWS; ty++) {
       const kind = world.tiles[tileIndex(tx, ty)];
@@ -316,22 +378,20 @@ function renderGround(world, rng) {
         if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
         const nk = world.tiles[tileIndex(nx, ny)];
         if (nk === T_DEEP || nk === T_SHALLOW) continue;
-        if (nk === T_SAND || nk === T_GRASS) {
-          ctx.fillStyle = 'rgba(246,225,168,0.55)';
-          ctx.beginPath();
-          ctx.ellipse(cx + dx * 18, cy + dy * 18, dx === 0 ? 20 : 5, dy === 0 ? 20 : 5, 0, 0, 6.2832);
-          ctx.fill();
-        }
-        ctx.strokeStyle = 'rgba(235,255,250,0.45)';
-        ctx.lineWidth = 2;
+        ctx.fillStyle = 'rgba(90,72,44,0.35)';
         ctx.beginPath();
-        ctx.moveTo(cx + dx * 14 - (dy !== 0 ? 19 : 0), cy + dy * 14 - (dx !== 0 ? 19 : 0));
-        ctx.lineTo(cx + dx * 14 + (dy !== 0 ? 19 : 0), cy + dy * 14 + (dx !== 0 ? 19 : 0));
-        ctx.stroke();
+        ctx.ellipse(cx + dx * 17, cy + dy * 17, dx === 0 ? 20 : 5, dy === 0 ? 20 : 5, 0, 0, 6.2832);
+        ctx.fill();
       }
+      ctx.strokeStyle = 'rgba(120,96,58,0.30)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 12, cy + 4);
+      ctx.quadraticCurveTo(cx, cy + 1, cx + 12, cy + 4);
+      ctx.stroke();
     }
   }
-  // Speckles: grass blades, sand dots, water sparkles, mud flecks.
+  // Speckles: grass blades, sand dots, mud flecks, shell flecks on the beds.
   for (let n = 0; n < 2400; n++) {
     const x = rng() * WORLD_W, y = rng() * WORLD_H;
     const kind = tileAt(world, x, y);
@@ -342,9 +402,13 @@ function renderGround(world, rng) {
       ctx.fillStyle = 'rgba(160,120,60,0.3)';
       ctx.fillRect(x, y, 2.4, 2.4);
     } else if (kind === T_SHALLOW || kind === T_DEEP) {
-      if (rng() < 0.55) continue;
-      ctx.strokeStyle = 'rgba(220,255,250,0.28)';
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 6 + rng() * 8, y); ctx.stroke();
+      if (rng() < 0.45) {
+        ctx.fillStyle = 'rgba(90,70,44,0.35)';
+        ctx.beginPath(); ctx.arc(x, y, 2 + rng() * 3, 0, 6.2832); ctx.fill();
+      } else if (kind === T_SHALLOW) {
+        ctx.fillStyle = 'rgba(250,240,220,0.55)';
+        ctx.beginPath(); ctx.arc(x, y, 1.8, 0, 6.2832); ctx.fill();
+      }
     } else if (kind === T_MUD) {
       ctx.fillStyle = 'rgba(90,64,38,0.35)';
       ctx.beginPath(); ctx.arc(x, y, 2 + rng() * 3, 0, 6.2832); ctx.fill();
@@ -374,6 +438,27 @@ export function drawResource(ctx, r, sx, sy, time) {
   else if (r.type === 'driftwood') drawDriftwood(ctx, r, sx, sy);
   else if (r.type === 'crabhole') drawCrabHole(ctx, r, sx, sy);
   else if (r.type === 'fishspot') drawFishSpot(ctx, r, sx, sy, time);
+  else if (r.type === 'claybed') drawClayBed(ctx, r, sx, sy);
+  else if (r.type === 'shellbed') drawShellBed(ctx, r, sx, sy);
+  else if (r.type === 'palm') drawPalm(ctx, r, sx, sy, sway);
+  else if (r.type === 'feather') drawFeather(ctx, r, sx, sy, sway);
+  ctx.restore();
+}
+
+/** A loose egret feather resting on the flat, pale against any ground. */
+function drawFeather(ctx, r, sx, sy, sway) {
+  if (r.amount <= 0) return;
+  ctx.fillStyle = 'rgba(90,70,40,0.22)';
+  ctx.beginPath(); ctx.ellipse(sx, sy + 3, 11, 3.6, 0, 0, 6.2832); ctx.fill();
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(-0.6 + sway * 0.04);
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath(); ctx.ellipse(0, -6, 4.6, 11, 0, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(148,163,184,0.8)'; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, -15); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(3.6, -12); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(-3.6, -7); ctx.stroke();
   ctx.restore();
 }
 
@@ -494,22 +579,123 @@ function drawFishSpot(ctx, r, sx, sy, time) {
   ctx.fillStyle = 'rgba(20,80,90,0.55)';
   ctx.beginPath(); ctx.ellipse(fx, sy + 2, 8, 3, 0, 0, 6.2832); ctx.fill();
   ctx.beginPath(); ctx.moveTo(fx - 8, sy + 2); ctx.lineTo(fx - 13, sy - 1); ctx.lineTo(fx - 13, sy + 5); ctx.closePath(); ctx.fill();
+  // An egret's mark: a golden ring that promises a sure catch.
+  if (r.markedT > 0) {
+    const pulse = 0.6 + 0.4 * Math.sin(time * 4);
+    ctx.strokeStyle = `rgba(253,224,71,${pulse})`;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.ellipse(sx, sy, 24, 11, 0, 0, 6.2832); ctx.stroke();
+    ctx.fillStyle = `rgba(253,224,71,${pulse})`;
+    ctx.beginPath(); ctx.arc(sx, sy - 16, 3, 0, 6.2832); ctx.fill();
+  }
+}
+
+/** A grey-brown clay bed the low tide bares: cracked wet clay, ready to dig. */
+function drawClayBed(ctx, r, sx, sy) {
+  ctx.fillStyle = 'rgba(70,55,35,0.25)';
+  ctx.beginPath(); ctx.ellipse(sx, sy + 4, 24, 8, 0, 0, 6.2832); ctx.fill();
+  if (r.amount <= 0) {
+    ctx.fillStyle = 'rgba(120,100,75,0.5)';
+    ctx.beginPath(); ctx.ellipse(sx, sy, 16, 6, 0, 0, 6.2832); ctx.fill();
+    return;
+  }
+  ctx.fillStyle = '#8a7a63';
+  ctx.beginPath(); ctx.ellipse(sx, sy - 2, 21, 10, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#9c8a6e';
+  ctx.beginPath(); ctx.ellipse(sx - 4, sy - 5, 14, 7, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#a89a7d';
+  ctx.beginPath(); ctx.ellipse(sx + 8, sy - 3, 9, 5, 0, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(70,58,40,0.65)'; ctx.lineWidth = 1.6;
+  for (const [dx, dy, len] of [[-10, -3, 9], [2, -6, 7], [10, -1, 6]]) {
+    ctx.beginPath(); ctx.moveTo(sx + dx, sy + dy); ctx.lineTo(sx + dx + len, sy + dy + 2); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(230,240,235,0.35)';
+  ctx.beginPath(); ctx.ellipse(sx - 6, sy - 7, 6, 2.4, -0.3, 0, 6.2832); ctx.fill();
+}
+
+/** A scatter of shells the tide leaves behind: pale spirals and fans on the flat. */
+function drawShellBed(ctx, r, sx, sy) {
+  if (r.amount <= 0) return;
+  ctx.fillStyle = 'rgba(120,95,55,0.22)';
+  ctx.beginPath(); ctx.ellipse(sx, sy + 3, 22, 7, 0, 0, 6.2832); ctx.fill();
+  const shells = [[-13, 1], [-4, -3], [5, 2], [13, -2], [-8, 5], [9, 6], [0, -6]];
+  shells.forEach(([dx, dy], i) => {
+    if (i % 2 === 0) { // spiral shell
+      ctx.fillStyle = i % 4 === 0 ? '#f6d9c8' : '#f3e5d3';
+      ctx.beginPath(); ctx.arc(sx + dx, sy + dy, 4.6, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#c98a6a'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(sx + dx, sy + dy, 2.8, 0.4, 4.6); ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx + dx, sy + dy, 1.3, 0.4, 4.6); ctx.stroke();
+    } else { // fan shell
+      ctx.fillStyle = '#f9e8d8';
+      ctx.beginPath();
+      ctx.moveTo(sx + dx, sy + dy + 4);
+      ctx.arc(sx + dx, sy + dy + 4, 5.4, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#d9a06a'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(sx + dx, sy + dy + 4); ctx.lineTo(sx + dx - 3, sy + dy - 1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx + dx, sy + dy + 4); ctx.lineTo(sx + dx + 3, sy + dy - 1); ctx.stroke();
+    }
+  });
+}
+
+/** A leaning coconut palm: curved trunk, long fronds, nuts in the crown when ripe. */
+function drawPalm(ctx, r, sx, sy, sway) {
+  ctx.fillStyle = 'rgba(40,60,30,0.25)';
+  ctx.beginPath(); ctx.ellipse(sx, sy + 6, 30, 9, 0, 0, 6.2832); ctx.fill();
+  const lean = (r.wobble % 1.4) - 0.7;
+  const topX = sx + lean * 26 + sway * 0.7, topY = sy - 74;
+  ctx.strokeStyle = '#8a6b44'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(sx, sy + 2); ctx.quadraticCurveTo(sx + lean * 8, sy - 38, topX, topY); ctx.stroke();
+  ctx.strokeStyle = 'rgba(90,64,38,0.6)'; ctx.lineWidth = 2;
+  for (let i = 1; i <= 4; i++) {
+    const t = i / 5;
+    const px = sx + lean * 26 * t * t, py = sy + 2 - 76 * t;
+    ctx.beginPath(); ctx.moveTo(px - 4, py); ctx.lineTo(px + 4, py - 2); ctx.stroke();
+  }
+  // Fronds arching out of the crown.
+  ctx.lineCap = 'round';
+  const fronds = [[-46, -12], [-34, -26], [-12, -34], [14, -33], [36, -24], [48, -8]];
+  fronds.forEach(([dx, dy], i) => {
+    ctx.strokeStyle = i % 2 ? '#3f9e4d' : '#2f7d3a';
+    ctx.lineWidth = 4.4;
+    ctx.beginPath();
+    ctx.moveTo(topX, topY);
+    ctx.quadraticCurveTo(topX + dx * 0.6, topY + dy, topX + dx, topY + dy + 16);
+    ctx.stroke();
+  });
+  if (r.amount > 0) {
+    ctx.fillStyle = '#6b4a2f';
+    for (const [dx, dy] of [[-6, 4], [5, 6], [0, 9]]) {
+      ctx.beginPath(); ctx.arc(topX + dx, topY + dy, 5, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#7d5a38';
+      ctx.beginPath(); ctx.arc(topX + dx - 1.6, topY + dy - 1.6, 2, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#6b4a2f';
+    }
+  }
 }
 
 /** Resources respawn on their own clocks: berries and fiber quickly, trees and rocks by the day. */
 export function updateResources(world, dt, newDay) {
   for (const r of world.resources) {
+    if (r.markedT > 0) r.markedT -= dt;
     if (r.respawnT > 0) {
       r.respawnT -= dt;
       if (r.respawnT <= 0) {
         if (r.type === 'berry') r.amount = 2;
         else if (r.type === 'fiber' || r.type === 'fishspot') r.amount = 1;
+        else if (r.type === 'claybed' || r.type === 'shellbed') r.amount = 2;
+        else if (r.type === 'palm') r.amount = 1;
       }
     }
     if (newDay) {
       if (r.type === 'mangrove' && r.hp <= 0) r.hp = 3;
       if (r.type === 'rock') r.amount = 3;
       if (r.type === 'driftwood') r.amount = 1;
+      if (r.type === 'claybed' || r.type === 'shellbed') r.amount = 2;
+      if (r.type === 'palm') r.amount = 1;
     }
   }
+  // Loose feathers blow away by morning; gathered ones are already gone.
+  if (newDay) world.resources = world.resources.filter((r) => r.type !== 'feather');
 }

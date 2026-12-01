@@ -66,6 +66,10 @@ export function createSoundBank() {
     nightSting() { tone(196, 185, 0.9, 0.16, 'triangle'); tone(147, 139, 1.1, 0.12, 'triangle'); },
     dawnChime() { tone(523, 523, 0.16, 0.12); setTimeout(() => tone(659, 659, 0.16, 0.12), 120); setTimeout(() => tone(784, 784, 0.22, 0.12), 240); },
     thunder() { noiseBurst(0.7, 220, 0.5); },
+    sting() { tone(880, 240, 0.22, 0.3, 'sawtooth'); noiseBurst(0.14, 2600, 0.2, 'bandpass'); },
+    drink() { tone(300, 520, 0.12, 0.16, 'sine'); setTimeout(() => tone(380, 620, 0.12, 0.13, 'sine'), 90); },
+    egretCall() { tone(1400, 900, 0.16, 0.14, 'triangle'); setTimeout(() => tone(1200, 800, 0.14, 0.1, 'triangle'), 110); },
+    tideBell() { tone(392, 392, 0.5, 0.1, 'sine'); setTimeout(() => tone(294, 294, 0.6, 0.08, 'sine'), 160); },
     /** Start the looping water ambience once; call after unlock. */
     startAmbience() {
       if (!ensureContext() || ambienceNodes) return;

@@ -1,9 +1,9 @@
-// MUARA — Tidal Delta Survival: the hand-in program for the make.fun best-survival-game
-// bounty. The game itself is the static site under game/ (game/index.html and its ES
-// modules, vanilla canvas, no network). This program copies game/ and screenshots/ from
-// beside itself to /output and writes /output/dossier.json with the kit's buildDossier,
-// so the judge reads exactly what was played. Outside the grader, MAKEFUN_OUTPUT_DIR
-// stands in for /output:
+// MUARA: Pasang Surut — Tidal Delta Survival: the hand-in program for the make.fun
+// best-survival-game bounty. The game itself is the static site under game/ (game/index.html
+// and its ES modules, vanilla canvas, no network). This program copies game/ and
+// screenshots/ from beside itself to /output and writes /output/dossier.json with the
+// kit's buildDossier, so the judge reads exactly what was played. Outside the grader,
+// MAKEFUN_OUTPUT_DIR stands in for /output:
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //

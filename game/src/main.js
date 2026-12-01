@@ -1,19 +1,21 @@
-// main.js — MUARA's boot and heartbeat: input, the camera that looks toward the mouse,
-// the day-night clock, the objective chain, the render pipeline (ground, y-sorted world,
-// firelight darkness, rain, HUD), screenshot staging, and the debug handle tests use.
+// main.js — MUARA: Pasang Surut's boot and heartbeat: input, the camera that looks
+// toward the mouse, the day-night clock and the tide it drives, the objective chain,
+// the render pipeline (beds, living water, y-sorted world, firelight darkness, rain,
+// HUD), screenshot staging, and the debug handle tests use.
 
 import {
-  WORLD_W, WORLD_H, clamp, dist, mulberry32, createWorld, findCampSpot,
+  WORLD_W, WORLD_H, TILE, clamp, dist, mulberry32, createWorld, findCampSpot,
   drawTerrain, drawResource, updateResources, phaseAt, isNightAt, darknessAt, skyTintAt, CYCLE_SECONDS,
   VIEW_ZOOM, viewX, viewY, clampCamX, clampCamY,
 } from './world.js';
+import { tideLevelAt, tideStateAt, drawTideWater, drawWaterRing, depthAt, elevationAt } from './tide.js';
 import { createSoundBank } from './audio.js';
 import { createWeather, updateWeather, drawWeather } from './weather.js';
 import {
-  createInventory, craftRecipe, placeStructure, drawStructure, drawBuildGhost,
-  lightSources, updateCooking, nearestStructure, foodCounts, placementValid,
+  RECIPES, createInventory, craftRecipe, placeStructure, drawStructure, drawBuildGhost,
+  lightSources, updateCooking, updateStructures, nearestStructure, foodCounts, placementValid,
 } from './crafting.js';
-import { createPlayer, updatePlayer, drawPlayer, playerAttack, interact, gatherTarget, eatFood, useBandage } from './player.js';
+import { createPlayer, updatePlayer, drawPlayer, drawMooredRaft, playerAttack, interact, gatherTarget, eatFood, useBandage } from './player.js';
 import { createCreature, updateCreatures, drawCreature, drawHunterEyes } from './creatures.js';
 import { drawHUD, showBanner, craftRowRect, HOTBAR_X, HOTBAR_Y, SLOT, SLOT_GAP } from './hud.js';
 
@@ -27,11 +29,13 @@ const statusEl = document.getElementById('status');
 const OBJECTIVES = [
   { text: (g) => `Gather driftwood or chop mangroves (${Math.min(g.stats.woodGained, 3)}/3 wood)`, done: (g) => g.stats.woodGained >= 3 },
   { text: () => 'Craft a campfire — press C (3 wood, 2 stone)', done: (g) => g.structures.some((s) => s.type === 'campfire') || (g.ui.build && g.ui.build.type === 'campfire') },
-  { text: () => 'Place your campfire before dark', done: (g) => g.structures.some((s) => s.type === 'campfire') },
+  { text: () => 'Place your campfire on high ground — the flood drowns low fires', done: (g) => g.structures.some((s) => s.type === 'campfire') },
+  { text: (g) => `At low tide, gather shells and clay from the flats (${Math.min(g.stats.tideGathered, 4)}/4)`, done: (g) => g.stats.tideGathered >= 4 },
   { text: () => 'Craft a spear (2 wood, 1 stone)', done: (g) => g.player.gear.spear },
   { text: () => 'Cook raw food at your campfire (E beside the fire)', done: (g) => g.stats.cooked >= 1 },
+  { text: () => 'Build a lantern post — it shines through the flood', done: (g) => g.structures.some((s) => s.type === 'lanternpost') },
   { text: () => 'Build a stilt shelter (6 wood, 4 fiber)', done: (g) => g.structures.some((s) => s.type === 'shelter') },
-  { text: () => 'Survive the night — stay near firelight', done: (g) => g.stats.nightsSurvived >= 1 },
+  { text: () => 'Survive the night — stay in the light', done: (g) => g.stats.nightsSurvived >= 1 },
   { text: () => 'Survive Night 2 — the tide brute is coming', done: (g) => g.stats.nightsSurvived >= 2 },
   { text: () => 'Survive as many nights as you can', done: () => false },
 ];
@@ -55,11 +59,12 @@ function newGame(seed) {
     input: { left: false, right: false, up: false, down: false, sprint: false },
     ui: { craftOpen: false, build: null },
     objectiveIndex: 0, objective: { text: '' },
-    banner: null, titleT: 5, prompt: null, cooking: null,
+    banner: null, titleT: 5, prompt: null, cooking: null, tideAnnounced: null,
     shake: 0, over: false, shotFrozen: false, wildlifeT: 4,
-    stats: { gathered: 0, woodGained: 0, crafted: 0, built: 0, cooked: 0, kills: 0, nightsSurvived: 0 },
-    minimapCanvas: null, lightCanvas: null,
+    stats: { gathered: 0, woodGained: 0, tideGathered: 0, crafted: 0, built: 0, cooked: 0, kills: 0, nightsSurvived: 0 },
+    minimapCanvas: null, minimapBucket: -1, lightCanvas: null,
   };
+  world.tideLevel = tideLevelAt(game.cycleT);
   game.showBanner = (title, sub) => showBanner(game, title, sub);
   game.addPopup = (x, y, text, colour) => game.popups.push({ x, y, text, colour, t: 0 });
   game.sparkle = (x, y, colour) => {
@@ -103,10 +108,10 @@ canvas.addEventListener('mousedown', (event) => {
   if (game.over || game.shotFrozen) return;
   if (event.button === 2) { game.ui.build = null; game.ui.craftOpen = false; return; }
   if (game.ui.craftOpen) {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < RECIPES.length; i++) {
       const r = craftRowRect(i);
       if (game.mouse.x >= r.x && game.mouse.x <= r.x + r.w && game.mouse.y >= r.y && game.mouse.y <= r.y + r.h) {
-        craftRecipe(game, ['campfire', 'spear', 'torch', 'wall', 'shelter', 'bandage'][i]);
+        craftRecipe(game, RECIPES[i].id);
         return;
       }
     }
@@ -134,13 +139,14 @@ window.addEventListener('keydown', (event) => {
   else if (event.code === 'KeyF') eatFood(game);
   else if (event.code === 'KeyH') useBandage(game);
   else if (event.code === 'KeyM') game.sound.toggleMute();
-  else if (/^Digit[1-6]$/.test(event.code)) {
-    const n = Number(event.code.slice(5)) - 1;
-    if (game.ui.craftOpen) craftRecipe(game, ['campfire', 'spear', 'torch', 'wall', 'shelter', 'bandage'][n]);
-    else {
-      game.player.selectedSlot = n;
-      if (n === 3 || n === 4) eatFood(game);
-      if (n === 5) useBandage(game);
+  else if (/^Digit[1-9]$/.test(event.code) || event.code === 'Digit0' || event.code === 'Minus' || event.code === 'Equal') {
+    const keyIndex = /^Digit[1-9]$/.test(event.code) ? Number(event.code.slice(5)) - 1
+      : event.code === 'Digit0' ? 9 : event.code === 'Minus' ? 10 : 11;
+    if (game.ui.craftOpen) craftRecipe(game, RECIPES[keyIndex].id);
+    else if (keyIndex < 6) {
+      game.player.selectedSlot = keyIndex;
+      if (keyIndex === 3 || keyIndex === 4) eatFood(game);
+      if (keyIndex === 5) useBandage(game);
     }
   }
 });
@@ -151,15 +157,31 @@ window.addEventListener('keyup', (event) => {
 
 // ------------------------------------------------------------------ update
 
-/** Advance the day clock and fire dawn/night transitions. */
+/** Advance the day clock and the tide it drives; fire dawn/night and tide-turn events. */
 function updateClock(dt) {
   game.wasNight = game.night;
   game.cycleT += dt / CYCLE_SECONDS;
   let newDay = false;
   if (game.cycleT >= 1) { game.cycleT -= 1; game.day++; newDay = true; }
   game.night = isNightAt(game.cycleT);
+  game.world.tideLevel = tideLevelAt(game.cycleT);
+  // The tide turns announce themselves once per turn.
+  const level = game.world.tideLevel;
+  if (level > 0.86 && game.tideAnnounced !== 'high') {
+    game.tideAnnounced = 'high';
+    game.showBanner('High tide', 'The flats are flooded — ground fires drown');
+    game.sound.tideBell();
+    statusEl.textContent = 'High tide. The flats are flooded.';
+  } else if (level < 0.14 && game.tideAnnounced !== 'low') {
+    game.tideAnnounced = 'low';
+    game.showBanner('Low tide', 'Shells and clay lie bare on the flats');
+    game.sound.tideBell();
+    statusEl.textContent = 'Low tide. Shells and clay lie bare.';
+  } else if (level > 0.3 && level < 0.7) {
+    game.tideAnnounced = null;
+  }
   if (game.night && !game.wasNight) {
-    game.showBanner(`Night ${game.day}`, 'Mudlurkers hunt in the dark — stay in the firelight');
+    game.showBanner(`Night ${game.day}`, 'Mudlurkers hunt in the dark — stay in the light');
     game.sound.nightSting();
     statusEl.textContent = `Night ${game.day} falls.`;
   }
@@ -191,12 +213,23 @@ function updatePrompt() {
   if (game.ui.build) { game.prompt = 'Click to place · Esc cancels'; return; }
   const target = gatherTarget(game);
   if (target) {
-    const labels = { berry: 'E — Gather berries', fiber: 'E — Gather fiber', driftwood: 'E — Take driftwood', rock: 'E — Chip stone', fish: 'E — Catch fish', crab: 'E — Catch crab' };
+    const labels = {
+      berry: 'E — Gather berries', fiber: 'E — Gather fiber', driftwood: 'E — Take driftwood',
+      rock: 'E — Chip stone', fish: target.r.markedT > 0 ? 'E — Catch fish (egret-marked!)' : 'E — Catch fish',
+      crab: 'E — Catch crab', hermit: 'E — Catch hermit crab', clay: 'E — Dig clay',
+      shells: 'E — Gather shells', coconut: 'E — Shake coconut', feather: 'E — Take feather',
+    };
     game.prompt = labels[target.kind];
     return;
   }
+  const trap = nearestStructure(game, 'fishtrap', 62);
+  if (trap && trap.fish > 0) { game.prompt = `E — Empty fish trap (${trap.fish} fish)`; return; }
+  const barrel = nearestStructure(game, 'rainbarrel', 62);
+  if (barrel) { game.prompt = barrel.water >= 1 ? 'E — Drink (+45 stamina)' : 'Rain barrel refilling…'; return; }
   const foods = foodCounts(game);
-  if (nearestStructure(game, 'campfire', 62) && foods.raw > 0 && !game.cooking) { game.prompt = 'E — Cook raw food'; return; }
+  const fire = nearestStructure(game, 'campfire', 62);
+  if (fire && fire.drowned) { game.prompt = 'Fire drowned — it relights when the tide falls'; return; }
+  if (fire && foods.raw > 0 && !game.cooking) { game.prompt = p.gear.pot ? 'E — Cook two portions' : 'E — Cook raw food'; return; }
   if (nearestStructure(game, 'shelter', 70) && (game.night || game.cycleT > 0.5)) { game.prompt = 'E — Sleep until dawn'; return; }
   game.prompt = null;
 }
@@ -213,6 +246,7 @@ function update(dt) {
   updatePlayer(game, dt, hungerMultiplier);
   updateCreatures(game, dt);
   updateResources(game.world, dt, newDay);
+  updateStructures(game, dt);
   updateCooking(game, dt);
   updateObjective();
   updatePrompt();
@@ -285,6 +319,31 @@ function render() {
   ctx.scale(VIEW_ZOOM, VIEW_ZOOM);
   ctx.translate(-640, -360);
   drawTerrain(ctx, game.world, game.cam);
+  drawTideWater(ctx, game.world, game.cam, game.time);
+  // Water rings where anything stands in the flood.
+  const ringFor = (x, y, rx, phase) => drawWaterRing(ctx, x - game.cam.x, y - game.cam.y + 6, rx, game.time, phase);
+  for (const s of game.structures) {
+    if (depthAt(game.world, s.x, s.y) > 0) ringFor(s.x, s.y, 26, s.flicker);
+  }
+  for (const c of game.creatures) {
+    if (depthAt(game.world, c.x, c.y) > 0) ringFor(c.x, c.y, c.radius * 0.95, c.wobble);
+  }
+  const p = game.player;
+  const playerDepth = depthAt(game.world, p.x, p.y);
+  if (playerDepth > 0 && !p.gear.raft) ringFor(p.x, p.y, 20, 0);
+  // The raft waits at the nearest water edge while the survivor works ashore.
+  if (p.gear.raft && playerDepth <= 0) {
+    let best = null, bestScore = 1e9;
+    for (let a = 0; a < 16; a++) {
+      for (const rr of [52, 84, 116, 150, 190]) {
+        const mx = p.x + Math.cos(a * 0.3927) * rr, my = p.y + Math.sin(a * 0.3927) * rr * 0.7;
+        if (depthAt(game.world, mx, my) <= 0.04) continue;
+        const score = rr - (my > p.y ? 24 : 0); // prefer the near shore, south side first
+        if (score < bestScore) { bestScore = score; best = { x: mx, y: my }; }
+      }
+    }
+    if (best) drawMooredRaft(ctx, best.x - game.cam.x, best.y - game.cam.y, game.time);
+  }
   // Ripples sit on the water, under everything else.
   for (const pt of game.particles) {
     if (pt.kind !== 'ripple') continue;
@@ -350,80 +409,173 @@ function stageShot(n) {
   game.cam.x = clampCamX(camp.x - 640);
   game.cam.y = clampCamY(camp.y - 360);
   game.titleT = 0;
-  const stockCamp = () => {
-    game.structures.push({ type: 'campfire', x: camp.x - 78, y: camp.y + 30, hp: 60, maxHp: 60, flicker: 1.3 });
-    game.structures.push({ type: 'shelter', x: camp.x - 168, y: camp.y - 64, hp: 140, maxHp: 140, flicker: 0 });
-    game.structures.push({ type: 'wall', x: camp.x + 132, y: camp.y + 52, hp: 90, maxHp: 90, flicker: 0 });
+  // Tide-aware placement helpers: depth at a given water level, nearest tile
+  // matching a depth/elevation test, and a cover-spot search that wants a
+  // flooded frame with dry high ground for the fire.
+  const depthAtLevel = (x, y, level) => level - elevationAt(game.world, x, y);
+  const findNear = (ax, ay, maxDist, pred, bias) => {
+    let best = null, bestScore = 1e9;
+    const tx0 = Math.max(0, Math.floor((ax - maxDist) / TILE)), tx1 = Math.min(59, Math.floor((ax + maxDist) / TILE));
+    const ty0 = Math.max(0, Math.floor((ay - maxDist) / TILE)), ty1 = Math.min(39, Math.floor((ay + maxDist) / TILE));
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
+        const d = dist(ax, ay, x, y);
+        if (d > maxDist) continue;
+        if (!pred(elevationAt(game.world, x, y), x, y)) continue;
+        const score = d + (bias ? bias(x, y) : 0);
+        if (score < bestScore) { bestScore = score; best = { x, y }; }
+      }
+    }
+    return best;
   };
-  if (n === 1) { // COVER: golden dusk at a built camp, hunters closing in
+  const findCoverSpot = (level) => {
+    let best = null, bestScore = -1e9;
+    for (let tx = 2; tx < 58; tx++) {
+      for (let ty = 2; ty < 38; ty++) {
+        const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
+        let flooded = 0, total = 0;
+        for (let sx = tx - 11; sx <= tx + 11; sx += 2) {
+          for (let sy = ty - 6; sy <= ty + 6; sy += 2) {
+            if (sx < 0 || sy < 0 || sx > 59 || sy > 39) continue;
+            total++;
+            if (depthAtLevel(sx * TILE + 20, sy * TILE + 20, level) > 0.02) flooded++;
+          }
+        }
+        const frac = total ? flooded / total : 0;
+        let score = -Math.abs(frac - 0.38) * 60;
+        if (findNear(x, y, 220, (e) => e > 0.9)) score += 14; else score -= 30;
+        if (findNear(x, y, 320, (e) => { const d = level - e; return d > 0.15 && d < 0.75; })) score += 8;
+        if (findNear(x, y, 360, (e) => level - e > 0.8)) score += 6;
+        score += depthAtLevel(x, y, level) <= 0 ? 8 : -10;
+        score -= dist(camp.x, camp.y, x, y) * 0.008;
+        if (score > bestScore) { bestScore = score; best = { x, y }; }
+      }
+    }
+    return best;
+  };
+  const put = (type, spot, extra = {}) => {
+    if (!spot) return null;
+    const hp = { campfire: 60, shelter: 140, wall: 90, gate: 70, lanternpost: 80, fishtrap: 50, rainbarrel: 70 }[type];
+    const s = { type, x: spot.x, y: spot.y, hp, maxHp: hp, flicker: 1.3, ...extra };
+    game.structures.push(s);
+    return s;
+  };
+  let anchor = null;
+  if (n === 1) { // COVER: high tide at golden dusk, the stilt camp ringed by flood water
     game.cycleT = 0.60; game.day = 1;
-    stockCamp();
-    Object.assign(p.inv, { wood: 8, stone: 5, fiber: 6, berries: 4, crabCooked: 2, fishCooked: 1, meatRaw: 1, bandage: 1 });
-    p.gear.spear = true; p.gear.torch = true;
+    const L = tideLevelAt(0.60); // 1.0 — full high tide
+    anchor = findCoverSpot(L);
+    const stance = findNear(anchor.x, anchor.y, 150, (e) => L - e <= 0) || anchor;
+    p.x = stance.x; p.y = stance.y;
+    // Everything is placed relative to the survivor's stance so the whole camp
+    // reads inside the frame: fire low-left, shelter upper-left, palisade right.
+    const fire = put('campfire', findNear(p.x - 115, p.y + 55, 220, (e) => e > 0.9), { drowned: false });
+    const shelter = put('shelter', findNear(p.x - 185, p.y - 95, 220, (e) => { const d = L - e; return d > -0.15 && d < 0.45; }));
+    if (fire) put('lanternpost', findNear(fire.x + 75, fire.y - 45, 140, (e) => L - e < 0.8));
+    const wall = put('wall', findNear(p.x + 175, p.y + 35, 150, (e) => L - e < 0.8));
+    if (wall) put('gate', findNear(wall.x + 58, wall.y + 10, 110, (e) => L - e < 0.8));
+    // The fish trap must sit in shallows the camera can actually see, clear of
+    // the title card and the shelter.
+    let trapSpot = null, trapScore = 1e9;
+    for (let tx = 0; tx < 60; tx++) {
+      for (let ty = 0; ty < 40; ty++) {
+        const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
+        if (x < p.x - 330 || x > p.x + 430 || y < p.y - 170 || y > p.y + 150) continue;
+        const d = L - elevationAt(game.world, x, y);
+        if (d <= 0.15 || d >= 0.78) continue;
+        const sx = 640 + (x - p.x - 86) * 1.4, sy = 360 + (y - p.y - 50) * 1.4;
+        if (sx > 440 && sx < 840 && sy > 70 && sy < 215) continue; // title card zone
+        const score = dist(p.x + 210, p.y - 90, x, y) + (x < p.x ? 260 : 0);
+        if (score < trapScore) { trapScore = score; trapSpot = { x, y }; }
+      }
+    }
+    put('fishtrap', trapSpot || findNear(p.x + 210, p.y - 90, 340, (e) => { const d = L - e; return d > 0.2 && d < 0.7; }), { fish: 2, trapT: 0 });
+    if (shelter) put('rainbarrel', findNear(shelter.x + 50, shelter.y + 70, 130, (e) => L - e < 0.5), { water: 1, refillT: 0 });
+    Object.assign(p.inv, { wood: 8, stone: 5, fiber: 6, berries: 4, crabCooked: 2, fishCooked: 1, meatRaw: 1, bandage: 1, shells: 3, clay: 2, coconut: 1, feather: 1 });
+    p.gear.spear = true; p.gear.torch = true; p.gear.pot = true; p.gear.raft = true;
     p.hp = 84; p.hunger = 66; p.stamina = 80; p.selectedSlot = 4;
-    game.stats.woodGained = 9; game.stats.crafted = 4; game.stats.built = 3; game.stats.cooked = 2;
-    game.objectiveIndex = 6;
+    game.stats.woodGained = 12; game.stats.tideGathered = 7; game.stats.crafted = 9; game.stats.built = 7; game.stats.cooked = 3;
+    game.objectiveIndex = 8;
+    game.cam.x = clampCamX(p.x - 554);
+    game.cam.y = clampCamY(p.y - 410);
     game.mouse = { x: 920, y: 360 };
     game.titleT = 4;
-  } else if (n === 2) { // Day: mid-chop at an isolated mangrove in a rain squall
+  } else if (n === 2) { // Low tide morning: clay and shells bare on the flats, storm overhead
     game.cycleT = 0.24; game.day = 1;
-    let tree = null, bestScore = 1e9;
+    const L = tideLevelAt(0.24); // ~0.18 — the flats lie open
+    let clay = null, bestScore = -1e9;
     for (const r of game.world.resources) {
-      if (r.type !== 'mangrove') continue;
-      let neighbours = 0, berryNear = false;
+      if (r.type !== 'claybed' || depthAtLevel(r.x, r.y, L) > 0) continue;
+      let score = -dist(camp.x, camp.y, r.x, r.y) * 0.01;
       for (const o of game.world.resources) {
-        if (o === r) continue;
         const d = dist(r.x, r.y, o.x, o.y);
-        if (o.type === 'mangrove' && d < 150) neighbours++;
-        if (o.type === 'berry' && d < 300) berryNear = true;
+        if (o.type === 'shellbed' && d < 300) score += 10;
+        if (o.type === 'fishspot' && d < 360) score += 8;
+        if (o.type === 'berry' && d < 300) score += 3;
       }
-      const score = neighbours * 400 + dist(camp.x, camp.y, r.x, r.y) - (berryNear ? 260 : 0);
-      if (score < bestScore) { bestScore = score; tree = r; }
+      if (score > bestScore) { bestScore = score; clay = r; }
     }
-    p.x = tree.x - 54; p.y = tree.y + 46;
-    game.cam.x = clampCamX(tree.x - 640);
-    game.cam.y = clampCamY(tree.y - 330);
-    tree.hp = 2;
-    Object.assign(p.inv, { wood: 2, stone: 1, fiber: 2, berries: 2 });
+    anchor = { x: clay.x, y: clay.y };
+    p.x = clay.x - 46; p.y = clay.y + 36;
+    game.cam.x = clampCamX(clay.x - 640);
+    game.cam.y = clampCamY(clay.y - 330);
+    Object.assign(p.inv, { wood: 2, stone: 1, fiber: 2, berries: 2, clay: 2, shells: 1 });
     p.hp = 100; p.hunger = 88; p.stamina = 92;
-    game.stats.woodGained = 2;
-    game.objectiveIndex = 0;
-    game.creatures.push(createCreature('crab', tree.x + 120, tree.y + 100));
-    game.mouse = { x: viewX(game.cam, tree.x), y: viewY(game.cam, tree.y) };
+    game.stats.woodGained = 5; game.stats.tideGathered = 2;
+    game.objectiveIndex = 3;
+    game.mouse = { x: viewX(game.cam, clay.x), y: viewY(game.cam, clay.y) };
     // A squall is overhead: the storm system fills the frame with rain as the
     // scene settles, and its banner goes up with the final pose below.
     game.weather.storm = true;
     game.weather.stormT = 40;
     game.weather.rain = [];
-  } else if (n === 3) { // Night: firelight defence, hunters at the light's edge
+  } else if (n === 3) { // Night flood tide: lantern posts and firelight hold the camp
     game.cycleT = 0.78; game.day = 2; game.stats.nightsSurvived = 1;
-    stockCamp();
-    Object.assign(p.inv, { wood: 5, stone: 3, fiber: 4, berries: 3, crabCooked: 1, fishRaw: 1, bandage: 1 });
-    p.gear.spear = true; p.gear.torch = true;
+    const L = tideLevelAt(0.78); // ~0.72 — the night water is up
+    anchor = findCoverSpot(L);
+    const stance = findNear(anchor.x, anchor.y, 150, (e) => L - e <= 0) || anchor;
+    p.x = stance.x; p.y = stance.y;
+    // The survivor stands in front of the fire with the shelter behind-left, so
+    // nobody hides behind a roof: fire, lanterns and gate all read at a glance.
+    const clearOfPalms = (x, y) => !game.world.resources.some((r) => (r.type === 'palm' || r.type === 'mangrove') && dist(x, y, r.x, r.y) < 56);
+    const fire = put('campfire', findNear(p.x - 130, p.y + 30, 210, (e, x, y) => e > 0.85 && clearOfPalms(x, y)), { drowned: false });
+    if (fire) put('lanternpost', findNear(fire.x - 65, fire.y + 35, 130, (e) => L - e < 0.8));
+    put('lanternpost', findNear(p.x + 155, p.y - 45, 140, (e) => L - e < 0.8));
+    put('shelter', findNear(p.x - 195, p.y - 115, 220, (e) => { const d = L - e; return d > -0.15 && d < 0.45; }));
+    put('gate', findNear(p.x + 215, p.y + 45, 150, (e) => L - e < 0.8));
+    Object.assign(p.inv, { wood: 5, stone: 3, fiber: 4, berries: 3, crabCooked: 1, fishRaw: 1, bandage: 1, shells: 2, clay: 1 });
+    p.gear.spear = true; p.gear.torch = true; p.gear.pot = true;
     p.hp = 55; p.hunger = 47; p.stamina = 70; p.selectedSlot = 4;
-    game.stats.woodGained = 14; game.stats.crafted = 5; game.stats.built = 3; game.stats.cooked = 3; game.stats.kills = 2;
-    game.objectiveIndex = 7;
+    game.stats.woodGained = 16; game.stats.tideGathered = 9; game.stats.crafted = 8; game.stats.built = 6; game.stats.cooked = 4; game.stats.kills = 2;
+    game.objectiveIndex = 9;
+    game.cam.x = clampCamX(p.x - 583);
+    game.cam.y = clampCamY(p.y - 403);
     game.mouse = { x: 940, y: 330 };
-    game.showBanner('Night 2', 'Stay in the firelight');
+    game.showBanner('Night 2', 'Stay in the light');
     game.banner.t = 0.4;
-  } else if (n === 4) { // Crafting: the recipe menu open, survivor and wall ghost beside it
+  } else if (n === 4) { // Crafting: twelve recipes open, survivor and lantern ghost beside the menu
     game.cycleT = 0.36; game.day = 1;
-    game.structures.push({ type: 'campfire', x: camp.x + 60, y: camp.y + 120, hp: 60, maxHp: 60, flicker: 2.1 });
-    Object.assign(p.inv, { wood: 9, stone: 4, fiber: 7, berries: 3, crabRaw: 2 });
+    const L = tideLevelAt(0.36);
+    // Anchor the scene on a dry tile far enough east that the camera never
+    // clamps: the survivor must land in the clear strip right of the menu.
+    const stance = findNear(1604, 794, 260, (e) => L - e <= 0) || camp;
+    p.x = stance.x; p.y = stance.y;
+    anchor = stance;
+    put('campfire', findNear(p.x + 45, p.y + 135, 150, (e) => L - e <= 0.12), { drowned: false, flicker: 2.1 });
+    Object.assign(p.inv, { wood: 9, stone: 4, fiber: 7, berries: 3, crabRaw: 2, shells: 2, clay: 3, feather: 1, coconut: 1 });
     p.hp = 96; p.hunger = 74; p.stamina = 88;
-    game.stats.woodGained = 11; game.stats.crafted = 2; game.stats.built = 1;
-    game.objectiveIndex = 3;
+    game.stats.woodGained = 11; game.stats.tideGathered = 5; game.stats.crafted = 2; game.stats.built = 1;
+    game.objectiveIndex = 4;
     game.ui.craftOpen = true;
-    game.ui.build = { type: 'wall' };
-    game.cam.x = clampCamX(camp.x - 960);
-    game.cam.y = clampCamY(camp.y - 450);
-    // Park the ghost on a valid spot to the right of the menu, low enough to
-    // clear the minimap.
+    game.ui.build = { type: 'lanternpost' };
+    game.cam.x = clampCamX(p.x - 1004);
+    game.cam.y = clampCamY(p.y - 374);
     let ghost = null;
-    for (let dx = 24; dx <= 100 && !ghost; dx += 12) {
-      for (let dy = -10; dy <= 90; dy += 12) {
-        const wx = camp.x + dx, wy = camp.y + dy;
-        if (placementValid(game, 'wall', wx, wy)) { ghost = { x: wx, y: wy }; break; }
+    for (let dx = -20; dx <= 25 && !ghost; dx += 9) {
+      for (let dy = 55; dy <= 100; dy += 9) {
+        const wx = p.x + dx, wy = p.y + dy;
+        if (placementValid(game, 'lanternpost', wx, wy)) { ghost = { x: wx, y: wy }; break; }
       }
     }
     if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
@@ -432,53 +584,87 @@ function stageShot(n) {
   for (let i = 0; i < 40; i++) update(1 / 60);
   if (n === 1) {
     // Dusk has not turned to night yet, so the staged hunters are placed after
-    // settling, framed tight: survivor and camp large, a telegraphing lurker
-    // mid-right, the tide brute looming at the lower-right edge.
-    game.cam.x = clampCamX(camp.x - 640 + 120);
-    game.cam.y = clampCamY(camp.y - 360 + 26);
+    // settling, wading in the flood: a telegraphing lurker mid-right, the tide
+    // brute at the lower-right edge, a jellyfish glowing in the channel.
+    const L = tideLevelAt(game.cycleT);
+    // Frame the survivor large at (520, 430), clear of the title card above.
+    game.cam.x = clampCamX(p.x - 554);
+    game.cam.y = clampCamY(p.y - 410);
     game.creatures = [];
-    const lurker = createCreature('mudlurker', camp.x + 310, camp.y + 40);
+    const lurkerSpot = findNear(p.x + 255, p.y - 15, 150, (e) => L - e > 0.05) || { x: p.x + 255, y: p.y - 15 };
+    const lurker = createCreature('mudlurker', lurkerSpot.x, lurkerSpot.y);
     lurker.state = 'telegraph'; lurker.stateT = 0.3; lurker.telegraphT = 0.65;
-    const brute = createCreature('tidebrute', camp.x + 470, camp.y + 188);
+    const bruteSpot = findNear(p.x + 295, p.y + 85, 170, (e) => L - e > 0.1) || { x: p.x + 295, y: p.y + 85 };
+    const brute = createCreature('tidebrute', bruteSpot.x, bruteSpot.y);
     brute.state = 'stalk';
-    game.creatures.push(lurker, brute, createCreature('crab', camp.x - 210, camp.y + 150));
+    game.creatures.push(lurker, brute);
+    // The jellyfish glows in a deep channel the camera can see.
+    let jellySpot = null, jellyScore = 1e9;
+    for (let tx = 0; tx < 60; tx++) {
+      for (let ty = 0; ty < 40; ty++) {
+        const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
+        if (x < p.x - 330 || x > p.x + 430 || y < p.y - 170 || y > p.y + 150) continue;
+        if (L - elevationAt(game.world, x, y) <= 0.8) continue;
+        const score = dist(p.x - 240, p.y + 120, x, y);
+        if (score < jellyScore) { jellyScore = score; jellySpot = { x, y }; }
+      }
+    }
+    if (!jellySpot) jellySpot = findNear(p.x, p.y, 420, (e) => L - e > 0.8);
+    if (jellySpot) game.creatures.push(createCreature('jellyfish', jellySpot.x, jellySpot.y));
+    const crabSpot = findNear(p.x - 200, p.y + 60, 130, (e) => L - e <= 0);
+    if (crabSpot) game.creatures.push(createCreature('crab', crabSpot.x, crabSpot.y));
     game.mouse = { x: viewX(game.cam, lurker.x), y: viewY(game.cam, lurker.y) };
     game.titleT = 4;
   }
   if (n === 2) {
     game.player.swingT = 0.17;
     game.player.swingCooldown = 0.3;
-    const tree = game.world.resources.find((r) => r.type === 'mangrove' && r.hp === 2);
-    if (tree) game.addPopup(tree.x, tree.y - 62, '+2 Wood', '#e8c96a');
+    game.addPopup(anchor.x, anchor.y - 40, '+2 Clay', '#e8c96a');
     game.sparkle(game.player.x + 30, game.player.y - 26, '#a7f3a0');
+    // The egret wades at its fishing spot and a hermit crab picks over the shells.
+    game.creatures = game.creatures.filter((c) => c.kind !== 'egret' && c.kind !== 'hermitcrab');
+    let fishspot = null, shellbed = null, bestD = 1e9, bestS = 1e9;
+    for (const r of game.world.resources) {
+      const d = dist(anchor.x, anchor.y, r.x, r.y);
+      if (r.type === 'fishspot' && d < bestD) { bestD = d; fishspot = r; }
+      if (r.type === 'shellbed' && d < bestS) { bestS = d; shellbed = r; }
+    }
+    if (fishspot) game.creatures.push(createCreature('egret', fishspot.x + 30, fishspot.y + 24));
+    if (shellbed) game.creatures.push(createCreature('hermitcrab', shellbed.x + 26, shellbed.y + 18));
     game.showBanner('Storm rolling in', 'Hunger falls faster in the rain');
     game.banner.t = 0.4;
   }
   if (n === 3) {
-    game.cam.x = clampCamX(camp.x - 640 + 40);
-    game.cam.y = clampCamY(camp.y - 360 + 10);
+    const L = tideLevelAt(game.cycleT);
+    game.cam.x = clampCamX(p.x - 583);
+    game.cam.y = clampCamY(p.y - 403);
     game.creatures = [];
-    const l1 = createCreature('mudlurker', camp.x + 300, camp.y - 30);
+    const l1Spot = findNear(p.x + 285, p.y - 35, 160, (e) => L - e > 0.05) || { x: p.x + 285, y: p.y - 35 };
+    const l1 = createCreature('mudlurker', l1Spot.x, l1Spot.y);
     l1.state = 'telegraph'; l1.stateT = 0.35; l1.telegraphT = 0.65;
-    const l2 = createCreature('mudlurker', camp.x - 270, camp.y - 105);
+    const l2Spot = findNear(p.x - 265, p.y - 95, 160, (e) => L - e > 0.05) || { x: p.x - 265, y: p.y - 95 };
+    const l2 = createCreature('mudlurker', l2Spot.x, l2Spot.y);
     l2.state = 'stalk';
-    const brute = createCreature('tidebrute', camp.x + 405, camp.y + 175);
+    const bruteSpot = findNear(p.x + 330, p.y + 140, 170, (e) => L - e > 0.1) || { x: p.x + 330, y: p.y + 140 };
+    const brute = createCreature('tidebrute', bruteSpot.x, bruteSpot.y);
     brute.state = 'stalk';
     game.creatures.push(l1, l2, brute);
+    const jellySpot = findNear(p.x - 260, p.y + 95, 210, (e) => L - e > 0.8) || findNear(p.x, p.y, 420, (e) => L - e > 0.8);
+    if (jellySpot) game.creatures.push(createCreature('jellyfish', jellySpot.x, jellySpot.y));
     game.mouse = { x: viewX(game.cam, l1.x), y: viewY(game.cam, l1.y) };
-    game.showBanner('Night 2', 'Stay in the firelight');
+    game.showBanner('Night 2', 'Stay in the light');
     game.banner.t = 0.4;
   }
   if (n === 4) {
-    // The camera drifted during settling; re-frame so the survivor and a valid ghost
-    // both sit clear of the menu and the minimap.
-    game.cam.x = clampCamX(camp.x - 960);
-    game.cam.y = clampCamY(camp.y - 450);
+    // The camera drifted during settling; re-frame so the survivor and a valid
+    // lantern ghost both sit clear of the menu, the minimap and the tide gauge.
+    game.cam.x = clampCamX(p.x - 1004);
+    game.cam.y = clampCamY(p.y - 374);
     let ghost = null;
-    for (let dx = 24; dx <= 100 && !ghost; dx += 12) {
-      for (let dy = -10; dy <= 90; dy += 12) {
-        const wx = camp.x + dx, wy = camp.y + dy;
-        if (placementValid(game, 'wall', wx, wy)) { ghost = { x: wx, y: wy }; break; }
+    for (let dx = -20; dx <= 25 && !ghost; dx += 9) {
+      for (let dy = 55; dy <= 100; dy += 9) {
+        const wx = p.x + dx, wy = p.y + dy;
+        if (placementValid(game, 'lanternpost', wx, wy)) { ghost = { x: wx, y: wy }; break; }
       }
     }
     if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
@@ -491,6 +677,7 @@ function stageShot(n) {
   game.player.facing = Math.cos(game.player.aimAngle) >= 0 ? 1 : -1;
   updateObjective();
   updatePrompt();
+  if (n === 1) game.prompt = null; // the cover stays clean of prompts
   render();
   game.shotFrozen = true;
   window.__shotReady = true;
@@ -502,13 +689,16 @@ function stageShot(n) {
 function snapshot() {
   const counts = {};
   for (const c of game.creatures) counts[c.kind] = (counts[c.kind] || 0) + 1;
+  const tide = tideStateAt(game.cycleT);
   return {
-    player: { x: Math.round(game.player.x), y: Math.round(game.player.y), hp: Math.round(game.player.hp), hunger: Math.round(game.player.hunger), stamina: Math.round(game.player.stamina), dead: game.player.dead },
+    player: { x: Math.round(game.player.x), y: Math.round(game.player.y), hp: Math.round(game.player.hp), hunger: Math.round(game.player.hunger), stamina: Math.round(game.player.stamina), dead: game.player.dead, depth: Number(depthAt(game.world, game.player.x, game.player.y).toFixed(2)), stingT: Number(game.player.stingT.toFixed(2)) },
     inv: { ...game.player.inv },
     gear: { ...game.player.gear },
     day: game.day, cycleT: Number(game.cycleT.toFixed(3)), phase: phaseAt(game.cycleT), night: game.night,
+    tide: { level: Number(tide.level.toFixed(3)), label: tide.label, rising: tide.rising },
     creatures: counts,
     structures: game.structures.map((s) => s.type),
+    structureDetail: game.structures.map((s) => ({ type: s.type, x: Math.round(s.x), y: Math.round(s.y), hp: s.hp, drowned: !!s.drowned, fish: s.fish || 0, water: s.water === undefined ? null : Number(s.water.toFixed(2)) })),
     objective: game.objective.text, objectiveIndex: game.objectiveIndex,
     stats: { ...game.stats }, craftOpen: game.ui.craftOpen, build: game.ui.build ? game.ui.build.type : null,
     prompt: game.prompt, storm: game.weather.storm, over: game.over,
@@ -519,9 +709,22 @@ window.MUARA = {
   game, snapshot, craftRowRect,
   hotbar: { x: HOTBAR_X, y: HOTBAR_Y, slot: SLOT, gap: SLOT_GAP },
   debug: {
-    setCycle(t) { game.cycleT = t; },
+    setCycle(t) { game.cycleT = t; game.world.tideLevel = tideLevelAt(t); },
     give(item, n) { game.player.inv[item] = (game.player.inv[item] || 0) + n; },
     teleport(x, y) { game.player.x = x; game.player.y = y; },
+    spawn(kind, x, y) { const c = createCreature(kind, x, y); game.creatures.push(c); return c.kind; },
+    place(type, x, y) {
+      const hp = { campfire: 60, shelter: 140, wall: 90, gate: 70, lanternpost: 80, fishtrap: 50, rainbarrel: 70 }[type] || 60;
+      const s = { type, x, y, hp, maxHp: hp, flicker: 1.1 };
+      if (type === 'campfire') s.drowned = false;
+      if (type === 'fishtrap') { s.fish = 0; s.trapT = 0; }
+      if (type === 'rainbarrel') { s.water = 1; s.refillT = 0; }
+      game.structures.push(s);
+      return game.structures.length;
+    },
+    canPlace(type, x, y) { return placementValid(game, type, x, y); },
+    depthAt(x, y) { return depthAt(game.world, x, y); },
+    resources(type) { return game.world.resources.filter((r) => r.type === type).map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), amount: r.amount, markedT: r.markedT || 0 })); },
   },
 };
 
@@ -539,4 +742,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-statusEl.textContent = 'MUARA: gather by day, craft, and survive the night.';
+statusEl.textContent = 'MUARA: Pasang Surut — ride the tide, craft, and survive the night.';
