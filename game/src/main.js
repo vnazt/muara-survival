@@ -443,7 +443,9 @@ function stageShot(n) {
           }
         }
         const frac = total ? flooded / total : 0;
-        let score = -Math.abs(frac - 0.38) * 60;
+        // Aim for a frame that is mostly flood: the camp must read as an
+        // island in high water, not as dry land with puddles.
+        let score = -Math.abs(frac - 0.52) * 70;
         if (findNear(x, y, 220, (e) => e > 0.9)) score += 14; else score -= 30;
         if (findNear(x, y, 320, (e) => { const d = level - e; return d > 0.15 && d < 0.75; })) score += 8;
         if (findNear(x, y, 360, (e) => level - e > 0.8)) score += 6;
@@ -466,12 +468,17 @@ function stageShot(n) {
     game.cycleT = 0.60; game.day = 1;
     const L = tideLevelAt(0.60); // 1.0 — full high tide
     anchor = findCoverSpot(L);
-    const stance = findNear(anchor.x, anchor.y, 150, (e) => L - e <= 0) || anchor;
+    // The survivor stands on the lowest dry patch in reach — a spit the
+    // flood laps on every side — so the water visibly rings the stance.
+    const stance = findNear(anchor.x, anchor.y, 150, (e) => L - e <= 0, (x, y) => elevationAt(game.world, x, y) * 90) || anchor;
     p.x = stance.x; p.y = stance.y;
     // Everything is placed relative to the survivor's stance so the whole camp
     // reads inside the frame: fire low-left, shelter upper-left, palisade right.
-    const fire = put('campfire', findNear(p.x - 115, p.y + 55, 220, (e) => e > 0.9), { drowned: false });
-    const shelter = put('shelter', findNear(p.x - 185, p.y - 95, 220, (e) => { const d = L - e; return d > -0.15 && d < 0.45; }));
+    // The fire keeps its dry high ground but hugs the waterline, and the
+    // shelter's stilts stand IN the flood — the cover's whole story.
+    const fire = put('campfire', findNear(p.x - 115, p.y + 55, 220, (e) => e > 0.9, (x, y) => elevationAt(game.world, x, y) * 70), { drowned: false });
+    const shelter = put('shelter', findNear(p.x - 185, p.y - 95, 220, (e) => { const d = L - e; return d > 0.05 && d < 0.4; })
+      || findNear(p.x - 185, p.y - 95, 220, (e) => { const d = L - e; return d > -0.15 && d < 0.45; }));
     if (fire) put('lanternpost', findNear(fire.x + 75, fire.y - 45, 140, (e) => L - e < 0.8));
     const wall = put('wall', findNear(p.x + 175, p.y + 35, 150, (e) => L - e < 0.8));
     if (wall) put('gate', findNear(wall.x + 58, wall.y + 10, 110, (e) => L - e < 0.8));
@@ -562,20 +569,25 @@ function stageShot(n) {
     const stance = findNear(1604, 794, 260, (e) => L - e <= 0) || camp;
     p.x = stance.x; p.y = stance.y;
     anchor = stance;
-    put('campfire', findNear(p.x + 45, p.y + 135, 150, (e) => L - e <= 0.12), { drowned: false, flicker: 2.1 });
+    put('campfire', findNear(p.x + 7, p.y + 80, 120, (e) => L - e <= 0.12), { drowned: false, flicker: 2.1 });
     Object.assign(p.inv, { wood: 9, stone: 4, fiber: 7, berries: 3, crabRaw: 2, shells: 2, clay: 3, feather: 1, coconut: 1 });
     p.hp = 96; p.hunger = 74; p.stamina = 88;
     game.stats.woodGained = 11; game.stats.tideGathered = 5; game.stats.crafted = 2; game.stats.built = 1;
     game.objectiveIndex = 4;
     game.ui.craftOpen = true;
     game.ui.build = { type: 'lanternpost' };
-    game.cam.x = clampCamX(p.x - 1004);
-    game.cam.y = clampCamY(p.y - 374);
+    // Frame the survivor low in the strip right of the menu, head clear of
+    // the tide gauge, with the ghost beside them and the fire at their feet.
+    game.cam.x = clampCamX(p.x - 997);
+    game.cam.y = clampCamY(p.y - 499);
     let ghost = null;
-    for (let dx = -20; dx <= 25 && !ghost; dx += 9) {
-      for (let dy = 55; dy <= 100; dy += 9) {
+    for (let dy = -32; dy <= 8 && !ghost; dy += 6) {
+      for (let dx = 50; dx <= 82; dx += 6) {
         const wx = p.x + dx, wy = p.y + dy;
-        if (placementValid(game, 'lanternpost', wx, wy)) { ghost = { x: wx, y: wy }; break; }
+        if (!placementValid(game, 'lanternpost', wx, wy)) continue;
+        const sx = viewX(game.cam, wx), labelY = viewY(game.cam, wy) - 73;
+        if (sx < 1150 || sx > 1220 || labelY < 405 || labelY > 505) continue;
+        ghost = { x: wx, y: wy }; break;
       }
     }
     if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
@@ -591,10 +603,14 @@ function stageShot(n) {
     game.cam.x = clampCamX(p.x - 554);
     game.cam.y = clampCamY(p.y - 410);
     game.creatures = [];
-    const lurkerSpot = findNear(p.x + 255, p.y - 15, 150, (e) => L - e > 0.05) || { x: p.x + 255, y: p.y - 15 };
+    // Both hunters wade in honest shallows (bodies above the surface, rings
+    // at their feet) rather than vanishing into the deep channel.
+    const lurkerSpot = findNear(p.x + 255, p.y - 15, 150, (e) => { const d = L - e; return d > 0.12 && d < 0.75; })
+      || findNear(p.x + 255, p.y - 15, 150, (e) => L - e > 0.05) || { x: p.x + 255, y: p.y - 15 };
     const lurker = createCreature('mudlurker', lurkerSpot.x, lurkerSpot.y);
     lurker.state = 'telegraph'; lurker.stateT = 0.3; lurker.telegraphT = 0.65;
-    const bruteSpot = findNear(p.x + 295, p.y + 85, 170, (e) => L - e > 0.1) || { x: p.x + 295, y: p.y + 85 };
+    const bruteSpot = findNear(p.x + 295, p.y + 85, 170, (e) => { const d = L - e; return d > 0.15 && d < 0.85; })
+      || findNear(p.x + 295, p.y + 85, 170, (e) => L - e > 0.1) || { x: p.x + 295, y: p.y + 85 };
     const brute = createCreature('tidebrute', bruteSpot.x, bruteSpot.y);
     brute.state = 'stalk';
     game.creatures.push(lurker, brute);
@@ -615,6 +631,10 @@ function stageShot(n) {
     if (crabSpot) game.creatures.push(createCreature('crab', crabSpot.x, crabSpot.y));
     game.mouse = { x: viewX(game.cam, lurker.x), y: viewY(game.cam, lurker.y) };
     game.titleT = 4;
+    // The high-tide banner fired during settling and its text peeked out
+    // from behind the title card: the cover carries the card alone.
+    game.banner = null;
+    game.tideAnnounced = 'high';
   }
   if (n === 2) {
     game.player.swingT = 0.17;
@@ -656,15 +676,19 @@ function stageShot(n) {
     game.banner.t = 0.4;
   }
   if (n === 4) {
-    // The camera drifted during settling; re-frame so the survivor and a valid
-    // lantern ghost both sit clear of the menu, the minimap and the tide gauge.
-    game.cam.x = clampCamX(p.x - 1004);
-    game.cam.y = clampCamY(p.y - 374);
+    // The camera drifted during settling; re-frame so the survivor stands
+    // low in the strip right of the menu, head clear of the tide gauge,
+    // with the lantern ghost beside them, label clear of every panel.
+    game.cam.x = clampCamX(p.x - 997);
+    game.cam.y = clampCamY(p.y - 499);
     let ghost = null;
-    for (let dx = -20; dx <= 25 && !ghost; dx += 9) {
-      for (let dy = 55; dy <= 100; dy += 9) {
+    for (let dy = -32; dy <= 8 && !ghost; dy += 6) {
+      for (let dx = 50; dx <= 82; dx += 6) {
         const wx = p.x + dx, wy = p.y + dy;
-        if (placementValid(game, 'lanternpost', wx, wy)) { ghost = { x: wx, y: wy }; break; }
+        if (!placementValid(game, 'lanternpost', wx, wy)) continue;
+        const sx = viewX(game.cam, wx), labelY = viewY(game.cam, wy) - 73;
+        if (sx < 1150 || sx > 1220 || labelY < 405 || labelY > 505) continue;
+        ghost = { x: wx, y: wy }; break;
       }
     }
     if (ghost) game.mouse = { x: viewX(game.cam, ghost.x), y: viewY(game.cam, ghost.y) };
@@ -678,6 +702,7 @@ function stageShot(n) {
   updateObjective();
   updatePrompt();
   if (n === 1) game.prompt = null; // the cover stays clean of prompts
+  if (n === 4) game.prompt = null; // the ghost's own label speaks; a prompt would slide under the menu
   render();
   game.shotFrozen = true;
   window.__shotReady = true;

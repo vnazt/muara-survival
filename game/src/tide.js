@@ -88,20 +88,45 @@ export function drawTideWater(ctx, world, cam, time) {
   const depthOf = (tx, ty) => level - world.elev[ty * COLS + tx];
   // Pass 1: the water body. Colour and opacity ride the depth smoothly, with a
   // whisper of per-tile variation so the surface never reads as flat panels.
+  // The palette is a saturated blue-teal with a high opacity floor: flood water
+  // over pale sand and grass must read as WATER at a glance, even under the
+  // dusk-orange sky wash, never as a pale stain on dry land.
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
       const depth = depthOf(tx, ty);
       if (depth <= 0.004) continue;
       const sx = tx * TILE - cam.x, sy = ty * TILE - cam.y;
-      const f = Math.min(1, depth / 1.1); // 0 at the shoreline, 1 in the channel
+      const f = Math.min(1, depth / 0.85); // 0 at the shoreline, 1 in the channel
       const jitter = (tileSparkle(tx, ty, 0) - 0.5) * 0.05;
-      const r = Math.round(68 - f * 52), g = Math.round(184 - f * 86), b = Math.round(176 - f * 60);
-      const alpha = 0.52 + f * 0.4 + jitter;
+      const r = Math.round(36 - f * 22), g = Math.round(168 - f * 58), b = Math.round(198 - f * 38);
+      const alpha = 0.78 + f * 0.2 + jitter;
       ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
       ctx.fillRect(sx - 0.5, sy - 0.5, TILE + 1, TILE + 1);
+      // A darker core once the water has real depth, so flooded flats and
+      // channels gain body instead of reading as one flat sheet.
+      if (depth > 0.32) {
+        ctx.fillStyle = `rgba(10,92,142,${0.16 + f * 0.16})`;
+        ctx.fillRect(sx + 3, sy + 3, TILE - 6, TILE - 6);
+      }
+      // Slow wave dashes drifting across every flooded tile: the surface
+      // moves, which is what tells the eye "water" before colour does.
+      const wavePhase = tileSparkle(tx, ty, 0);
+      const drift = ((time * 9 + wavePhase * 40) % 34) - 6;
+      ctx.strokeStyle = `rgba(238,255,252,${0.16 + f * 0.2})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx + 4 + drift * 0.4, sy + 12 + wavePhase * 16);
+      ctx.lineTo(sx + 17 + drift * 0.4, sy + 12 + wavePhase * 16);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx + 16 - drift * 0.3, sy + 26 - wavePhase * 10);
+      ctx.lineTo(sx + 28 - drift * 0.3, sy + 26 - wavePhase * 10);
+      ctx.stroke();
     }
   }
   // Pass 2: foam only where water meets dry land — the moving shoreline.
+  // Drawn bright and thick: the white edge is what makes the flood's extent
+  // legible when the frame shrinks, so it never whispers.
   ctx.lineCap = 'round';
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
@@ -116,17 +141,17 @@ export function drawTideWater(ctx, world, cam, time) {
         if (depthOf(nx, ny) > 0.004) continue;
         const wobble = Math.sin(time * 1.6 + tx * 1.7 + ty * 2.3) * 1.6;
         const ex = cx + dx * (17 + wobble), ey = cy + dy * (17 + wobble);
-        ctx.strokeStyle = 'rgba(240,255,250,0.28)';
-        ctx.lineWidth = 5;
+        ctx.strokeStyle = 'rgba(245,255,252,0.55)';
+        ctx.lineWidth = 7;
         ctx.beginPath();
-        ctx.moveTo(ex - (dy !== 0 ? 18 : 0), ey - (dx !== 0 ? 18 : 0));
-        ctx.lineTo(ex + (dy !== 0 ? 18 : 0), ey + (dx !== 0 ? 18 : 0));
+        ctx.moveTo(ex - (dy !== 0 ? 19 : 0), ey - (dx !== 0 ? 19 : 0));
+        ctx.lineTo(ex + (dy !== 0 ? 19 : 0), ey + (dx !== 0 ? 19 : 0));
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(245,255,252,0.6)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(ex - (dy !== 0 ? 15 : 0), ey - (dx !== 0 ? 15 : 0));
-        ctx.lineTo(ex + (dy !== 0 ? 15 : 0), ey + (dx !== 0 ? 15 : 0));
+        ctx.moveTo(ex - (dy !== 0 ? 16 : 0), ey - (dx !== 0 ? 16 : 0));
+        ctx.lineTo(ex + (dy !== 0 ? 16 : 0), ey + (dx !== 0 ? 16 : 0));
         ctx.stroke();
       }
       // Slow surface sparkles, two per tile at most.
@@ -144,9 +169,9 @@ export function drawTideWater(ctx, world, cam, time) {
 /** A soft ripple ring where something stands in the water (feet, stilts, hulls). */
 export function drawWaterRing(ctx, sx, sy, rx, time, seed) {
   const phase = (time * 0.55 + (seed || 0)) % 1;
-  ctx.strokeStyle = `rgba(235,255,250,${0.55 * (1 - phase)})`;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(238,255,252,${0.72 * (1 - phase)})`;
+  ctx.lineWidth = 2.4;
   ctx.beginPath(); ctx.ellipse(sx, sy, rx * (0.7 + phase * 0.7), rx * 0.34 * (0.7 + phase * 0.7), 0, 0, 6.2832); ctx.stroke();
-  ctx.strokeStyle = 'rgba(235,255,250,0.35)';
+  ctx.strokeStyle = 'rgba(238,255,252,0.5)';
   ctx.beginPath(); ctx.ellipse(sx, sy, rx * 0.8, rx * 0.27, 0, 0, 6.2832); ctx.stroke();
 }

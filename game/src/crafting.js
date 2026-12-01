@@ -559,5 +559,8 @@ export function drawBuildGhost(ctx, game) {
     : type === 'fishtrap' ? 'Needs shallow water'
     : type === 'campfire' ? 'Too wet to light here'
     : 'Cannot build here';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(30,20,8,0.85)';
+  ctx.strokeText(reason, sx, sy - 52);
   ctx.fillText(reason, sx, sy - 52);
 }
