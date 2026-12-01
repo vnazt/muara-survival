@@ -1,8 +1,9 @@
 # MUARA — Tidal Delta Survival
 
-[![make.fun bounty](https://img.shields.io/badge/make.fun-best--survival--game-0f766e)](https://make.fun/bounty/best-survival-game-20261130-2200)
+[![make.fun · best-survival-game-20261130-2200](https://make.fun/badge/best-survival-game-20261130-2200.svg)](https://make.fun/bounty/best-survival-game-20261130-2200?utm_source=github&utm_medium=readme&utm_campaign=best-survival-game-20261130-2200)
+[![rank](https://make.fun/badge/best-survival-game-20261130-2200/vnazt/muara-survival/rank.svg)](https://make.fun/bounty/best-survival-game-20261130-2200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-survival-game-20261130-2200)
+[![reward](https://make.fun/badge/best-survival-game-20261130-2200/vnazt/muara-survival/reward.svg)](https://make.fun/bounty/best-survival-game-20261130-2200?utm_source=github&utm_medium=readme&utm_campaign=best-survival-game-20261130-2200)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-[![Vanilla JS](https://img.shields.io/badge/vanilla%20JS-no%20libraries-f59e0b)](#how-it-is-built)
 
 A top-down survival game set in a bright tidal delta of teal channels, golden sand bars
 and mangrove flats. Gather by day, craft what the night demands, and stay in the
